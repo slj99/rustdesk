@@ -336,6 +336,14 @@ def get_features(args):
     if osx:
         if args.screencapturekit:
             features.append('screencapturekit')
+    # Stealth build: features that no build.py flag knows about (notably `stealth`) come from
+    # `RUSTDESK_CARGO_EXTRA_FEATURES`, a comma-separated list, so CI can keep calling build.py
+    # exactly like upstream does. `flutter/ndk_*.sh` and `flutter/ios_*.sh` read the same variable,
+    # which keeps one switch in charge of every platform.
+    for extra in os.environ.get('RUSTDESK_CARGO_EXTRA_FEATURES', '').split(','):
+        extra = extra.strip()
+        if extra and extra not in features:
+            features.append(extra)
     print("features:", features)
     return features
 

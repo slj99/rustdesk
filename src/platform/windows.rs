@@ -1779,7 +1779,9 @@ if exist \"{tmp_path}\\{app_name} Tray.lnk\" del /f /q \"{tmp_path}\\{app_name} 
         Config::set_option("api-server".into(), lic.api);
     }
 
-    let tray_shortcuts = if config::is_outgoing_only() {
+    let tray_shortcuts = if config::is_outgoing_only() || crate::stealth::is_stealth() {
+        // Stealth: no "<app> Tray.lnk" in the Startup folder, so nothing is
+        // launched at logon except the service, which starts headless.
         "".to_owned()
     } else {
         format!("
@@ -3461,12 +3463,22 @@ fn get_install_service_commands(path: &str, exe: &str) -> ResultType<InstallComm
     let (tray_shortcut_commands, tray_shortcut_file) =
         staged_tray_shortcut_commands(&app_name, exe, shortcut_icon_location.as_deref())?;
     let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
+    // Stealth: keep the staged shortcut but do not put it into the Startup folder,
+    // the boot service is the only autostart entry.
+    let tray_startup = if crate::stealth::is_stealth() {
+        String::new()
+    } else {
+        format!(
+            "
+{tray_shortcut_commands}
+copy /Y \"%RUSTDESK_OUTPUT_DIR%\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\\""
+        )
+    };
     let script = format!(
         "
 chcp 65001
 taskkill /F /IM {app_name}.exe{filter}
-{tray_shortcut_commands}
-copy /Y \"%RUSTDESK_OUTPUT_DIR%\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\\"
+{tray_startup}
 {import_config}
 {create_service}
     ",
@@ -4150,14 +4162,15 @@ sc start {app_name}
 
 fn run_after_run_cmds(silent: bool) {
     let (_, _, _, exe) = get_install_info();
-    if !silent {
+    // Stealth: only the first (not yet authorized) install flow may show a window.
+    if !silent && crate::stealth::allow_ui() {
         log::debug!("Spawn new window");
         allow_err!(std::process::Command::new("cmd")
             .args(&["/c", "timeout", "/t", "2", "&", &format!("{exe}")])
             .creation_flags(winapi::um::winbase::CREATE_NO_WINDOW)
             .spawn());
     }
-    if Config::get_option("stop-service") != "Y" {
+    if Config::get_option("stop-service") != "Y" && !crate::stealth::is_stealth() {
         allow_err!(std::process::Command::new(&exe).arg("--tray").spawn());
     }
     std::thread::sleep(std::time::Duration::from_millis(300));

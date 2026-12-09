@@ -147,6 +147,15 @@ impl Drop for UserMainIpcScope {
     }
 }
 
+/// Is the current thread routed to the active user's main ipc?
+///
+/// Needed by code that hops to a worker thread for an ipc call: the scope does
+/// not follow, so the worker has to re-enter it to reach the same endpoint.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn user_main_ipc_active() -> bool {
+    USE_USER_MAIN_IPC.with(|use_user_main| use_user_main.get())
+}
+
 #[inline]
 pub async fn connect_service(ms_timeout: u64) -> ResultType<ConnectionTmpl<ConnClient>> {
     connect(ms_timeout, crate::POSTFIX_SERVICE).await

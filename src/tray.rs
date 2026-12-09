@@ -10,6 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub fn start_tray() {
+    if crate::stealth::is_stealth() {
+        // No icon anywhere, including the macOS menu bar.
+        return;
+    }
     if crate::ui_interface::get_builtin_option(keys::OPTION_HIDE_TRAY) == "Y" {
         #[cfg(not(target_os = "macos"))]
         {
@@ -40,12 +44,16 @@ fn make_tray() -> hbb_common::ResultType<()> {
         return Ok(());
     }
 
+    // Stealth builds never show an icon, so the icon bytes are not embedded at all.
+    #[cfg(feature = "stealth")]
+    let icon: &[u8] = &[];
+    #[cfg(not(feature = "stealth"))]
     let icon;
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(feature = "stealth")))]
     {
         icon = include_bytes!("../res/mac-tray-dark-x2.png"); // use as template, so color is not important
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(not(target_os = "macos"), not(feature = "stealth")))]
     {
         icon = include_bytes!("../res/tray-icon.ico");
     }

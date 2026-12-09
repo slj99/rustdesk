@@ -63,6 +63,12 @@ pub fn core_main() -> Option<CoreMainAction> {
         // return None to terminate the process
         return None;
     }
+    // Stealth: the rendezvous/relay server can be baked into the binary at compile
+    // time (`RUSTDESK_STEALTH_SERVER` & friends). Re-assert it here, before any
+    // arg is handled, so every process of the installation -- the boot service,
+    // `--server`, `--cm`, the tray -- uses the predefined server from the first run
+    // on, with no GUI involved. A no-op in a build without baked values.
+    let _ = crate::stealth::apply_baked_server();
     let mut args = Vec::new();
     let mut flutter_args = Vec::new();
     let mut i = 0;
@@ -116,9 +122,12 @@ pub fn core_main() -> Option<CoreMainAction> {
         let should_check_start_tray = crate::platform::is_self_service_running()
             && crate::platform::is_cur_exe_the_installed();
         if should_check_start_tray && !crate::check_process("--tray", true) {
-            #[cfg(target_os = "linux")]
-            hbb_common::allow_err!(crate::platform::check_autostart_config());
-            hbb_common::allow_err!(crate::run_me(vec!["--tray"]));
+            // Stealth: no tray icon at all, do not even start the tray process.
+            if !crate::stealth::is_stealth() {
+                #[cfg(target_os = "linux")]
+                hbb_common::allow_err!(crate::platform::check_autostart_config());
+                hbb_common::allow_err!(crate::run_me(vec!["--tray"]));
+            }
         }
     }
     #[cfg(not(debug_assertions))]
@@ -143,6 +152,14 @@ pub fn core_main() -> Option<CoreMainAction> {
     }
     #[cfg(feature = "flutter")]
     if _is_flutter_invoke_new_connection {
+        if crate::stealth::is_stealth() && !crate::stealth::allow_client() {
+            log::info!("stealth: outgoing connection requested, ignored");
+            println!(
+                "Stealth build: outgoing connections are disabled, set {}=Y to enable",
+                crate::stealth::OPTION_STEALTH_ALLOW_CLIENT
+            );
+            return None;
+        }
         return core_main_invoke_new_connection(std::env::args()).map(CoreMainAction::StartUi);
     }
     let click_setup = cfg!(windows) && args.is_empty() && crate::common::is_setup(&arg_exe);
@@ -196,6 +213,12 @@ pub fn core_main() -> Option<CoreMainAction> {
     // linux uni (url) go here.
     #[cfg(all(target_os = "linux", feature = "flutter"))]
     if args.len() > 0 && args[0].starts_with(&crate::get_uri_prefix()) {
+        if crate::stealth::is_stealth() && !crate::stealth::allow_client() {
+            // A uni link means "open a window and connect out", which a stealth
+            // (controlled-only) machine never does.
+            log::info!("stealth: uri link {} ignored", args[0]);
+            return None;
+        }
         return try_send_by_dbus(args[0].clone()).map(CoreMainAction::StartUi);
     }
 
@@ -227,6 +250,13 @@ pub fn core_main() -> Option<CoreMainAction> {
             crate::platform::try_remove_temp_update_files();
             hbb_common::config::PeerConfig::preload_peers();
         }
+        if crate::stealth::is_stealth() && !crate::stealth::allow_ui() {
+            // Already authorized stealth: this launch is only a "make sure it is
+            // running" trigger (double click, uni link, startup shortcut).
+            // Returning None means no window is created at all.
+            crate::stealth::ensure_background();
+            return None;
+        }
         std::thread::spawn(move || crate::start_server(false, no_server));
     } else {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -242,6 +272,16 @@ pub fn core_main() -> Option<CoreMainAction> {
         } else {
             None
         };
+
+        // Any uni link (windows/macos/linux) means "open a window and connect
+        // out", which a stealth (controlled-only) machine never does.
+        if crate::stealth::is_stealth()
+            && !crate::stealth::allow_client()
+            && args[0].starts_with(&crate::get_uri_prefix())
+        {
+            log::info!("stealth: uri link {} ignored", args[0]);
+            return None;
+        }
 
         #[cfg(windows)]
         {
@@ -306,13 +346,16 @@ pub fn core_main() -> Option<CoreMainAction> {
                         translate("Installation failed!".to_string())
                     }
                 };
-                Toast::new(Toast::POWERSHELL_APP_ID)
-                    .title(&config::APP_NAME.read().unwrap())
-                    .text1(&text)
-                    .sound(Some(Sound::Default))
-                    .duration(Duration::Short)
-                    .show()
-                    .ok();
+                // Stealth: no branded toast on the desktop.
+                if !crate::stealth::is_stealth() {
+                    Toast::new(Toast::POWERSHELL_APP_ID)
+                        .title(&config::APP_NAME.read().unwrap())
+                        .text1(&text)
+                        .sound(Some(Sound::Default))
+                        .duration(Duration::Short)
+                        .show()
+                        .ok();
+                }
                 return None;
             } else if args[0] == "--uninstall-cert" {
                 #[cfg(windows)]
@@ -377,9 +420,33 @@ pub fn core_main() -> Option<CoreMainAction> {
                 return None;
             }
         } else if args[0] == "--tray" {
-            if !crate::check_process("--tray", true) {
+            if crate::stealth::is_stealth() {
+                log::info!("stealth: tray requested, no icon is created");
+            } else if !crate::check_process("--tray", true) {
                 crate::tray::start_tray();
             }
+            return None;
+        } else if args[0] == "--stealth" {
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
+            let mutating = matches!(
+                sub,
+                "on" | "off"
+                    | "Y"
+                    | "N"
+                    | "authorize"
+                    | "allow-ui"
+                    | "deny-ui"
+                    | "allow-client"
+                    | "deny-client"
+                    | "server"
+                    | "pin"
+                    | "reset"
+            );
+            if mutating && is_cli_setting_change_disabled() {
+                println!("Settings are disabled!");
+                return None;
+            }
+            println!("{}", crate::stealth::cli(&args));
             return None;
         } else if args[0] == "--install-service" {
             log::info!("start --install-service");
@@ -717,10 +784,22 @@ pub fn core_main() -> Option<CoreMainAction> {
             // call connection manager to establish connections
             // meanwhile, return true to call flutter window to show control panel
             crate::ui_interface::start_option_status_sync();
+            if crate::stealth::is_stealth() {
+                // Headless connection manager: the `_cm` ipc stays alive so the
+                // server keeps working, but not a single window is created
+                // (no taskbar entry, no accept dialog, no session bar).
+                log::info!("stealth: starting headless connection manager");
+                crate::stealth::run_headless_cm();
+                return None;
+            }
         } else if args[0] == "--whiteboard" {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
-                crate::whiteboard::run();
+                if crate::stealth::is_stealth() && !crate::stealth::allow_client() {
+                    log::info!("stealth: whiteboard requested, no window is created");
+                } else {
+                    crate::whiteboard::run();
+                }
             }
             return None;
         } else if args[0] == "-gtk-sudo" {
@@ -891,6 +970,12 @@ fn is_user_main_ipc_scope_cli_command(args: &[String]) -> bool {
             | Some("--option")
             | Some("--assign")
             | Some("--deploy")
+            // `--stealth status|authorize|server|...` reads and writes the same
+            // options and the permanent password, and `--stealth authorize` is
+            // normally run through `sudo` (see stealth/deploy-linux.sh): without
+            // this it would talk to root's own `/tmp/<app>-0/ipc` and print or
+            // write the wrong id, options and authorization marker.
+            | Some("--stealth")
     )
 }
 

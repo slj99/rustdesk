@@ -31,8 +31,10 @@ fn build_mac() {
 fn build_manifest() {
     use std::io::Write;
     if std::env::var("PROFILE").unwrap() == "release" {
+        // `RUSTDESK_ICON` lets a stealth build embed a neutral/blank icon.
+        let icon = std::env::var("RUSTDESK_ICON").unwrap_or_else(|_| "res/icon.ico".to_owned());
         let mut res = winres::WindowsResource::new();
-        res.set_icon("res/icon.ico")
+        res.set_icon(icon.as_str())
             .set_language(winapi::um::winnt::MAKELANGID(
                 winapi::um::winnt::LANG_ENGLISH,
                 winapi::um::winnt::SUBLANG_ENGLISH_US,
@@ -92,6 +94,17 @@ fn install_android_deps() {
 
 fn main() {
     hbb_common::gen_version();
+    // `option_env!()` reads these at compile time, and cargo cannot track that on
+    // its own: without these lines a changed server would not trigger a rebuild.
+    for var in [
+        "RUSTDESK_STEALTH_SERVER",
+        "RUSTDESK_STEALTH_KEY",
+        "RUSTDESK_STEALTH_API",
+        "RUSTDESK_STEALTH_RELAY",
+        "RUSTDESK_ICON",
+    ] {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
     install_android_deps();
     #[cfg(all(windows, feature = "inline"))]
     build_manifest();

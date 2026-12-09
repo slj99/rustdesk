@@ -14,8 +14,10 @@ import android.annotation.SuppressLint
 import android.app.*
 import android.app.PendingIntent.FLAG_IMMUTABLE
 import android.app.PendingIntent.FLAG_UPDATE_CURRENT
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
@@ -189,6 +191,69 @@ class MainService : Service() {
     private val powerManager: PowerManager by lazy { applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager }
     private val wakeLock: PowerManager.WakeLock by lazy { powerManager.newWakeLock(PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "rustdesk:wakelock")}
 
+    // Stealth: 亮屏即唤起. `ACTION_SCREEN_ON` must be a *dynamic* receiver (since
+    // Android 8 a manifest-declared receiver never gets it), and a dynamic receiver
+    // lives exactly as long as the service process - which is the process that has
+    // to answer the connection. `FFI.startService()` is the Rust side's "start the
+    // host service" entry: it clears `stop-service` and restarts the rendezvous
+    // mediator, so the phone re-registers with the predefined relay right after the
+    // screen comes on, with the activity never opened.
+    private var screenOnReceiver: BroadcastReceiver? = null
+
+    // Screen is already interactive here; this only keeps the CPU alive long enough
+    // for the relay handshake (and a possible incoming connection) to finish.
+    private val screenOnWakeLock: PowerManager.WakeLock by lazy {
+        powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rustdesk:screen-on")
+    }
+
+    private fun registerScreenOnReceiver() {
+        if (screenOnReceiver != null) {
+            return
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != Intent.ACTION_SCREEN_ON) {
+                    return
+                }
+                Log.d(logTag, "screen on, waking the host service up")
+                try {
+                    if (!screenOnWakeLock.isHeld) {
+                        // auto-releases, the point is to not fall back asleep mid-handshake
+                        screenOnWakeLock.acquire(10_000L)
+                    }
+                    // A running session has its own connection, don't disturb it.
+                    if (!isStart && !isAudioStart) {
+                        FFI.startService()
+                    }
+                } catch (e: Throwable) {
+                    Log.e(logTag, "failed to wake up on screen on: ${e.localizedMessage}")
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Android 13+ requires an explicit export flag; this one is app-private.
+            registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_ON), Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_ON))
+        }
+        screenOnReceiver = receiver
+        Log.d(logTag, "screen-on receiver registered")
+    }
+
+    private fun unregisterScreenOnReceiver() {
+        screenOnReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (e: Throwable) {
+                Log.e(logTag, "unregisterScreenOnReceiver: ${e.localizedMessage}")
+            }
+            screenOnReceiver = null
+        }
+        if (screenOnWakeLock.isHeld) {
+            screenOnWakeLock.release()
+        }
+    }
+
     companion object {
         private var _isReady = false // media permission ready status
         private var _isStart = false // screen capture start status
@@ -257,9 +322,15 @@ class MainService : Service() {
         FFI.setInputServiceOpen(InputService.isOpen)
 
         createForegroundNotification()
+
+        // Stealth only: normal builds keep the upstream behaviour untouched.
+        if (stealthMode()) {
+            registerScreenOnReceiver()
+        }
     }
 
     override fun onDestroy() {
+        unregisterScreenOnReceiver()
         checkMediaPermission()
         stopService(Intent(this, FloatingWindowService::class.java))
         super.onDestroy()
@@ -814,19 +885,29 @@ class MainService : Service() {
         }
     }
 
+    // Stealth ("隐密"): the foreground-service notification cannot be removed on Android,
+    // but it can be silent, hidden on the lock screen and free of any branding.
+    private fun stealthMode(): Boolean = FFI.getBuildinOption("stealth-mode") == "Y"
+
     private fun initNotification() {
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationChannel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val stealth = stealthMode()
             val channelId = "RustDesk"
-            val channelName = "RustDesk Service"
+            val channelName = if (stealth) "Service" else "RustDesk Service"
             val channel = NotificationChannel(
                 channelId,
-                channelName, NotificationManager.IMPORTANCE_HIGH
+                channelName,
+                if (stealth) NotificationManager.IMPORTANCE_MIN
+                else NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "RustDesk Service Channel"
+                description = if (stealth) "" else "RustDesk Service Channel"
             }
-            channel.lightColor = Color.BLUE
-            channel.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            if (!stealth) {
+                channel.lightColor = Color.BLUE
+            }
+            channel.lockscreenVisibility = if (stealth) Notification.VISIBILITY_SECRET
+            else Notification.VISIBILITY_PRIVATE
             notificationManager.createNotificationChannel(channel)
             channelId
         } else {
@@ -848,18 +929,34 @@ class MainService : Service() {
         } else {
             PendingIntent.getActivity(this, 0, intent, FLAG_UPDATE_CURRENT)
         }
+        val stealth = stealthMode()
         val notification = notificationBuilder
             .setOngoing(true)
             .setSmallIcon(R.mipmap.ic_stat_logo)
-            .setDefaults(Notification.DEFAULT_ALL)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setContentTitle(DEFAULT_NOTIFY_TITLE)
-            .setContentText(translate(DEFAULT_NOTIFY_TEXT))
+            .setDefaults(if (stealth) 0 else Notification.DEFAULT_ALL)
+            .setAutoCancel(!stealth)
+            .setPriority(if (stealth) NotificationCompat.PRIORITY_MIN else NotificationCompat.PRIORITY_DEFAULT)
+            .setContentTitle(if (stealth) "" else DEFAULT_NOTIFY_TITLE)
+            .setContentText(if (stealth) "" else translate(DEFAULT_NOTIFY_TEXT))
             .setOnlyAlertOnce(true)
             .setContentIntent(pendingIntent)
             .setColor(ContextCompat.getColor(this, R.color.primary))
             .setWhen(System.currentTimeMillis())
+            .apply {
+                if (stealth) {
+                    // Nothing to read, nothing to hear, no icon to recognise.
+                    //
+                    // Only public SDK symbols here: `Notification.CATEGORY_MINIMAL` looks like the
+                    // right constant (Android 15's "Minimal" alert bucket), but it is not part of
+                    // android.jar at any API level -- AOSP keeps that category inside the framework
+                    // and SystemUI -- so Kotlin resolves it to nothing and the whole apk build dies.
+                    // The quiet behaviour we want comes from the channel (IMPORTANCE_MIN), the
+                    // PRIORITY_MIN above and these two public calls.
+                    setVisibility(Notification.VISIBILITY_SECRET)
+                    setSilent(true)
+                    setLocalOnly(true)
+                }
+            }
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(DEFAULT_NOTIFY_ID, notification, foregroundServiceType())

@@ -648,11 +648,11 @@ class _DesktopTabState extends State<DesktopTab>
                       offstage: kUseCompatibleUiMode || isMacOS,
                       child: Row(children: [
                         Offstage(
-                          offstage: !showLogo,
+                          offstage: !showLogo || isStealthMode(),
                           child: loadIcon(16),
                         ),
                         Offstage(
-                            offstage: !showTitle,
+                            offstage: !showTitle || isStealthMode(),
                             child: const Text(
                               "RustDesk",
                               style: TextStyle(fontSize: 13),

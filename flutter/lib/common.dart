@@ -3770,8 +3770,16 @@ Color? disabledTextColor(BuildContext context, bool enabled) {
       : Theme.of(context).textTheme.titleLarge?.color?.withOpacity(0.6);
 }
 
+// Stealth ("隐密") switch, mirrored from the native side.
+// One single source of truth: `get_builtin_option()` in src/common.rs answers
+// `stealth-mode` from the `stealth` cargo feature plus the `stealth-mode` option.
+const String kOptionStealthMode = 'stealth-mode';
+bool isStealthMode() =>
+    bind.mainGetBuildinOption(key: kOptionStealthMode) == 'Y';
+
 Widget loadPowered(BuildContext context) {
-  if (bind.mainGetBuildinOption(key: "hide-powered-by-me") == 'Y') {
+  if (isStealthMode() ||
+      bind.mainGetBuildinOption(key: "hide-powered-by-me") == 'Y') {
     return SizedBox.shrink();
   }
   return MouseRegion(
@@ -3859,9 +3867,12 @@ class _LogoState extends State<_Logo> {
 }
 
 // max 300 x 60
-Widget loadLogo() => const _Logo();
+Widget loadLogo() => isStealthMode() ? const Offstage(offstage: true) : const _Logo();
 
 Widget loadIcon(double size) {
+  if (isStealthMode()) {
+    return SizedBox.shrink();
+  }
   return Image.asset('assets/icon.png',
       width: size,
       height: size,

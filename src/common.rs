@@ -2706,6 +2706,16 @@ pub fn get_hwid() -> Bytes {
 
 #[inline]
 pub fn get_builtin_option(key: &str) -> String {
+    // `stealth` is not stored in BUILTIN_SETTINGS: it is answered from the build
+    // feature plus the `stealth-mode` option, so both the Rust side and the Flutter
+    // side (`bind.mainGetBuildinOption(key: 'stealth')`) see one single source.
+    if key == crate::stealth::OPTION_STEALTH {
+        return if crate::stealth::is_stealth() {
+            "Y".to_owned()
+        } else {
+            String::new()
+        };
+    }
     config::BUILTIN_SETTINGS
         .read()
         .unwrap()

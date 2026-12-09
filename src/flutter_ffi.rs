@@ -3102,12 +3102,17 @@ pub mod server_side {
                 crate::read_custom_client(&custom_client_config);
             }
         }
+        // Predefined (compile-time) rendezvous/relay server: written before the
+        // server starts, so a phone that was never opened in the UI still reaches
+        // the intended relay after a reboot.
+        crate::stealth::apply_baked_server();
         std::thread::spawn(move || start_server(true));
     }
 
     #[no_mangle]
     pub unsafe extern "system" fn Java_ffi_FFI_startService(_env: JNIEnv, _class: JClass) {
         log::debug!("startService from jvm");
+        crate::stealth::apply_baked_server();
         config::Config::set_option("stop-service".into(), "".into());
         crate::rendezvous_mediator::reset_needs_deploy_notification();
         crate::rendezvous_mediator::RendezvousMediator::restart();

@@ -1,0 +1,252 @@
+# 隐密模式（stealth）补丁说明
+
+分支：`stealth`（基线 = fork `slj99/rustdesk` = 上游 `rustdesk/rustdesk` master `3f009d1`，v1.5.5，fork 本身零改动）。
+`libs/hbb_common` 是子模块：编译前先 `git submodule update --init --depth 1`（本补丁不改子模块一行）。
+
+目标：**装完之后屏幕上不再出现任何页面、标志、图标**；首次授权（安装 + 装服务 + 设固定密码）之后只有后台进程在跑，并且开机自动激活。
+
+本文件讲的是**软版**（分支 `stealth`，只加闸门不动结构）。想把 sciter UI / 托盘 / 白板 / 品牌资源
+连代码带依赖一起铲掉，看**硬删版**：分支 `stealth-hard`，说明在 `stealth/README-HARD.md`
+（含逐项删除依据、保留项理由、CI 影响）。
+
+---
+
+## 1. 开关与判定点
+
+| 层 | 位置 | 取值 | 含义 |
+|---|---|---|---|
+| 编译期 | `Cargo.toml [features] stealth` | `--features ...,stealth` | 编进隐密版：所有进程默认隐密，除非运行时写 `stealth-mode=N` |
+| 运行期 | option `stealth-mode` | `Y` / `N` | 普通版可开（`=Y`）；隐密版可临时关（`=N`，调试用）。未设置 ⇒ 跟随编译期 |
+| 首次授权标记 | option `stealth-authorized` | `Y` | 由 `--stealth authorize` 写入；写了之后**任何进程都不再创建窗口** |
+| 逃生口 | option `stealth-allow-ui` / 环境变量 `RUSTDESK_STEALTH_UI=1` | `Y` / `1` | 维护时临时开窗（前者持久，已安装时经 `--stealth allow-ui` 同时写服务端配置 ⇒ 全机生效；后者只对那一次进程有效） |
+| 控制端能力 | option `stealth-allow-client` | `Y` | 放开主动连出（`--connect`、uni-link、白板），用 `--stealth allow-client`。默认关：纯被控端 |
+
+判定集中在 `src/stealth.rs`：`is_stealth()` / `is_authorized()` / `allow_ui()` / `allow_client()`；纯判定核 `stealth_active(build, mode, env_ui)` 有单测（`cargo test --lib stealth`）。
+
+Flutter / Kotlin 读同一个源，不新增 FFI、不用重生成 bridge：
+`src/common.rs::get_builtin_option()` 对 key `stealth-mode` 特殊应答 ⇒ Dart `bind.mainGetBuildinOption(key:'stealth-mode')`（封装成 `flutter/lib/common.dart::isStealthMode()`）、Kotlin `FFI.getBuildinOption("stealth-mode")`（`MainService.kt`）都走这条路。
+
+命令行（`src/core_main.rs` 的 `--stealth` 分支 → `src/stealth.rs::cli()`）：
+
+```
+rustdesk --stealth                              # = status
+rustdesk --stealth status                       # build/active/authorized/approve-mode/id + 服务器 baked/current
+rustdesk --stealth on|off                       # 运行时开关（本机 + 通过 IPC 写服务端配置）
+rustdesk --stealth authorize --password <pw>    # 首次授权，见下
+rustdesk --stealth server <id-server> <key> <api> <relay>   # 设中继（`-` = 不改那一项）；同时 IPC 推给服务
+rustdesk --stealth pin Y|N                      # Y（默认）= 每次启动重申预定义服务器；N = 不再重申
+rustdesk --stealth allow-ui|deny-ui             # 临时允许/禁止开窗（已安装时同时写服务端配置，全机生效）
+rustdesk --stealth allow-client|deny-client     # 放开/收回主动连出（默认收回）
+rustdesk --stealth reset                        # 清掉授权标记 ⇒ 首次运行窗口回来
+```
+
+### 1.1 预定义中转服务器（开机即连，不靠手填）
+
+编译期烘进二进制（`src/stealth.rs` 的 `option_env!` 常量 `BAKED_SERVER/BAKED_KEY/BAKED_API_SERVER/BAKED_RELAY_SERVER`）：
+
+```powershell
+$env:RUSTDESK_STEALTH_SERVER = 'rs.example.com'   # ID/rendezvous 服务器（不带端口，默认端口 21115）
+$env:RUSTDESK_STEALTH_KEY    = '<该服务器的公钥>'  # web console / pk 后端拿到的 key
+$env:RUSTDESK_STEALTH_API    = 'https://api.example.com'
+$env:RUSTDESK_STEALTH_RELAY  = '1.2.3.4:21117'    # 可选：固定中继，省去选举
+powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -Server rs.example.com -Key '<key>' -Api https://api.example.com -Relay 1.2.3.4:21117
+```
+
+四个变量都可不设 ⇒ `BAKED_*` 为空 ⇒ 行为与原来完全一致，改由 `--stealth server ...` 设一次。
+
+写入时机（`apply_baked_server()`，只在值不同才写，`has_baked_server()==false` 时完全不动配置）：
+
+| 进程 | 调用点 |
+|---|---|
+| Windows 服务 `--service`、`--server`、`--cm`、`--tray`、便携版、Flutter runner | `src/core_main.rs`（`load_custom_client()` / `bootstrap()` 之后第一件事）⇒ Windows 走 `rustdesk_core_main_args`（`src/flutter.rs:151`）、Linux 走 `flutter/linux/main.cc:59` 的 `rustdesk_core_main`、macOS 走 `flutter/macos/Runner/MainFlutterWindow.swift:59` 同名符号，全部覆盖 |
+| Android 开机（`MainService.onCreate` → JNI）| `src/flutter_ffi.rs::Java_ffi_FFI_startServer`（`APP_DIR` 刚设完，配置路径已正确） |
+| Android 手动/亮屏唤起 | `src/flutter_ffi.rs::Java_ffi_FFI_startService` |
+| 首次授权 | `apply_lockdown()` 先 `apply_baked_server()`，再 `push_current_server_options()` 经 `ipc::set_options` 写进服务自己的配置（Windows 服务读系统 profile 的配置，必须两边都写） |
+
+option 键就是上游那四个：`custom-rendezvous-server` / `key` / `api-server` / `relay-server`（`libs/base/src/config/keys.rs:74/80/82/155`），所以自建服务器上的 web console、`--config`、custom client 的内置 option 全都兼容。
+
+优先级与改法：
+
+- **编译期的值最大**：默认（`stealth-pin-server` ≠ `N`）每次启动把配置里的值改回 baked 值 ⇒ 现场改配置/手填 UI 都会在下次启动被覆盖，这正是「开机预定义」的含义。
+- 想用**非编译期**的服务器：`rustdesk --stealth server <host> <key> <api> <relay>`（写本机 + IPC 推服务）。若该二进制里有 baked 值，先 `rustdesk --stealth pin N`，否则下次启动会被 baked 值覆盖。
+- custom client 的 `custom.txt` 也能写 `id-server`/`key`；baked 值会覆盖它（`apply_baked_server()` 在 `load_custom_client()` 之后跑）。
+- `build.rs` 已加 `cargo:rerun-if-env-changed=RUSTDESK_STEALTH_{SERVER,KEY,API,RELAY}`，换服务器不会命中旧的目标文件。
+- 核对：`rustdesk --stealth status` 会打印 `baked=` 与 `current=` 四行；Android 上看日志文件 `<files>/log/rustdesk2.txt` 里的 `stealth: predefined server applied, N of 4 options written`。
+
+`--stealth authorize` 做的事（`src/stealth.rs::authorize()`）：
+1. 要求已安装 + 管理员/root；
+2. 设固定密码（`ipc::set_permanent_password`）；
+3. 写 `LOCKDOWN_OPTIONS`（本机配置 + `ipc::set_options` 写进服务配置，两边都写）：
+   `approve-mode=password`、`verification-method=use-permanent-password`、`allow-hide-cm=Y`、`hide-tray=Y`、`enable-check-update=N`、`allow-auto-update=N`、`stop-service=`（空）、`stealth-mode=Y`，外加 `stealth-authorized=Y`；
+   —— 前三个正好让 `hbb_common::password_security::hide_cm()` 返回 true（`libs/hbb_common/src/password_security.rs:88-92`），即上游官方「隐藏连接管理窗」的条件；我们比它更彻底：窗口根本不建。
+4. `platform::install_service()`（Windows `sc create <app> … "--service" start= auto`；Linux `systemctl enable`；macOS LaunchDaemon）。Windows 分支最后 `std::process::exit(0)`，不返回。
+
+> 为什么编译期 feature 才是主开关：option 存在**每个用户自己的**配置文件里，Windows 上服务进程（SYSTEM）读的是自己的配置；feature 编在二进制里，`--service`/`--server`/`--cm`/`--tray`/GUI 每个进程看到的都一样。运行期开关和授权标记只是逃生口和首屏豁免。
+
+---
+
+## 2. Rust 改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `Cargo.toml` | 新增 feature `stealth = []`（纯附加，普通版行为一字不变） |
+| `src/stealth.rs` **新** | 上述开关、`LOCKDOWN_OPTIONS`、预定义服务器（`BAKED_*` + `SERVER_OPTIONS` + `apply_baked_server()` + `push_current_server_options()`）、`ensure_background()`、无头 CM（`NoUiCm` + `run_headless_cm()`）、`--stealth` 子命令与 `authorize()`、单测 |
+| `src/lib.rs` | `pub mod stealth;` |
+| `src/common.rs` | `get_builtin_option()` 对 `stealth-mode` 直接应答（Rust 与 Flutter/Kotlin 同一事实源） |
+| `src/core_main.rs` | ① 空参数 / 空 uni-link 启动：隐密 + 已授权 ⇒ `ensure_background()` 后 `return None`（**根本不建窗口**）② `--tray`：不建托盘 ③ `--cm`：起**无头连接管理** ④ 新增 `--stealth` 子命令 ⑤ 空参数时自动拉 `--tray` 的分支跳过 ⑥ 主动连出（`--connect` 等 `_is_flutter_invoke_new_connection`）默认拒绝 ⑦ uni-link（Win/mac/Linux）默认拒绝 ⑧ `--whiteboard` 不开窗 ⑨ `--silent-install` 的 Toast 不发 ⑩ **`apply_baked_server()`：每次启动写预定义中继（见 §1.1）** |
+| `src/flutter_ffi.rs` | Android JNI `Java_ffi_FFI_startServer`（开机路径）与 `Java_ffi_FFI_startService` 里先 `apply_baked_server()` 再起服务 |
+| `src/tray.rs` | `start_tray()` 隐密下直接 return（macOS 菜单栏图标同样没了）；`stealth` feature 下 `res/tray-icon.ico`、`res/mac-tray-*.png` 的字节**不再嵌进二进制** |
+| `src/server/connection.rs` | `try_start_cm_ipc()` 里不再 `run_as_user(["--tray"])` |
+| `src/platform/windows.rs` | 安装脚本不写 `%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs\Startup\<app> Tray.lnk`（`install_me` 与 `get_install_service_commands` 两处）；`run_after_run_cmds` 不拉 `--tray`、只有未授权才开新窗口 |
+| `build.rs` | sciter/`inline` 版图标可用 `RUSTDESK_ICON` 覆盖（flutter 版图标来自 runner 资源，见 §4）；`cargo:rerun-if-env-changed=RUSTDESK_STEALTH_{SERVER,KEY,API,RELAY}`（`option_env!` cargo 追不了） |
+
+机制要点：
+- Windows flutter 版 `flutter/windows/runner/main.cpp:58-67`：`rustdesk_core_main_args()` 返回空 ⇒ runner 直接 `EXIT_SUCCESS`，**Flutter 引擎和窗口都不创建**。这就是「return None = 彻底无窗」的证据。
+- 上游被控端的可见 UI 全在 `--cm` 进程（连接请求框、会话条、提权横幅）。官方 `hide_cm` 只是把窗口 opacity=0 + minimize（`flutter/lib/main.dart`），进程/窗口/Flutter 引擎都还在。本补丁让 `--cm` 不启动 Flutter，而是在该进程里用 `NoUiCm`（`InvokeUiCM` 空实现）跑 `ui_cm_interface::start_ipc()`（`src/ui_cm_interface.rs:845-879`），Linux 还照 `src/flutter.rs:1617-1628` 起 `ipc::start_pa`。协议、会话、文件传输、端口转发、权限模型都在 IPC 任务里 ⇒ 照常工作；只有「画东西」的回调变成空函数。
+- server 侧不需要改：它连 `_cm` IPC，连不上就拉 `--cm`（`src/server/connection.rs:6652-6707`，`async fn start_ipc`），我们的无头 `--cm` 正是那个服务端。
+
+## 3. Flutter / Android 改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `flutter/lib/common.dart` | 新增 `isStealthMode()`；`loadPowered()` / `loadLogo()` / `loadIcon()` 隐密下返回 `SizedBox.shrink()` / `Offstage()`（“powered by rustdesk.com”、页头 logo、标签栏/CM 图标全灭） |
+| `flutter/lib/desktop/widgets/tabbar_widget.dart` | 自绘标题栏里的 logo 和硬编码 `"RustDesk"` 文字隐密下隐藏 |
+| `flutter/android/.../MainService.kt` | 前台服务通知（Android 去不掉）降级：渠道 `IMPORTANCE_MIN`、无声音/无灯、标题与正文为空、`VISIBILITY_SECRET`（非隐密仍是 `VISIBILITY_PRIVATE`）、`CATEGORY_MINIMAL`（API≥24）、渠道名不再含 RustDesk。**亮屏即唤起**：`onCreate` 里（仅 `stealth-mode=Y` 时）动态注册 `ACTION_SCREEN_ON` 接收器，收到就 `PARTIAL_WAKE_LOCK`(10s) + `FFI.startService()`；`onDestroy` 注销 |
+
+`flutter/lib/desktop/pages/server_page.dart` 的 CM 图标（`_AppIcon` → `loadIcon(30)`）随 `loadIcon` 自动消失；Android 的 scam 大图（`flutter/lib/mobile/pages/server_page.dart:350`）靠换图处理（§4）。
+
+## 4. 图标 / 标志 / 资源
+
+`stealth/strip-assets.ps1`（Linux/macOS/Android 用 `stealth/strip-assets.sh`）把品牌图换成 `stealth/assets/blank.{png,ico,icns}`（由 `stealth/make-blank-assets.ps1` 生成的全透明图），原图备份到 `stealth/backup/`，`-Restore` 一键还原：
+
+- Windows：`res/icon.ico`、`res/tray-icon.ico`、`flutter/windows/runner/resources/app_icon.ico`（exe 图标实际来源）；`-NeutralizeVersionInfo -ProductName <名字>` 改写 `flutter/windows/runner/Runner.rc` 的 `ProductName/FileDescription/CompanyName/InternalName/OriginalFilename/LegalCopyright`
+- Linux：`res/{icon,32x32,64x64,128x128,128x128@2x}.png`、`res/tray-icon.ico`
+- macOS：`flutter/macos/Runner/AppIcon.icns`、`res/mac-icon.png`、`res/mac-tray-{light,dark}-x2.png`
+- Android：`res/mipmap-*/ic_launcher*.png`（`-KeepLauncherIcons` 可保留启动器图标）、`ic_stat_logo.png`（通知小图，必换）
+- iOS：`AppIcon.appiconset/Icon-App-*.png`、`LaunchImage*.png`
+- 通用：`flutter/assets/scam.png`（被控端那张 scam 大图）
+
+仓库级品牌图（`res/{logo,logo-header,rustdesk-banner,scalable,design}.svg`）不进二进制，发布时可直接删。
+
+## 5. 各平台行为 / 自动激活
+
+| 平台 | 常驻 & 开机激活 | 隐密后还剩什么 |
+|---|---|---|
+| Windows | 服务 `sc create <app> … "--service" start= auto`；服务在用户会话内自动拉起/重启 `--server`（`src/platform/windows.rs:818-828`、`:780-795`） | 只有服务 + `--server` + 无头 `--cm`；无窗口、无托盘、无任务栏项、无 Startup 快捷方式。额外保险：`deploy-windows.ps1 -Task`（登录时跑 `--server` 的计划任务） |
+| Linux | `systemctl enable <app>`（`res/rustdesk.service`），`--server` 由服务在会话内拉起 | 无窗口、无托盘（上游已不用 `~/.config/autostart`） |
+| macOS | LaunchDaemon（`RunAtLoad`+`KeepAlive`）+ LaunchAgent 跑 `--server`；`Info.plist` 的 `LSUIElement=1` 已无 Dock 图标 | 无菜单栏图标（`start_tray` 直接返回）、无窗口 |
+| Android | `BootReceiver` 开机自启 + `MainService` 前台服务 + **`ACTION_SCREEN_ON` 动态接收器（亮屏即唤起，见 §5.1）** | 必有的一条前台通知：无文字、最小化、锁屏不可见、小图透明；启动器图标可 `adb shell pm disable-user --user 0 <pkg>/.MainActivity` 隐掉（服务不受影响） |
+| iOS | 系统限制，被控端必须在前台 | 只能做到「无标志/无图标/无 scam 图」；真要隐密走 Windows/Linux/macOS |
+
+### 5.1 Android「亮屏即唤起」
+
+`flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt`：
+
+- `onCreate()`（在 `FFI.startServer()` + `createForegroundNotification()` 之后）→ `if (stealthMode()) registerScreenOnReceiver()`；`onDestroy()` → `unregisterScreenOnReceiver()`。非隐密模式完全不注册，上游行为一字不变。
+- 接收器必须是**动态**注册：Android 8 起 `ACTION_SCREEN_ON` 这类广播不会投递给 manifest 声明的接收器，所以 `AndroidManifest.xml` 不动（也就不多出可被外部看到的组件）。Android 13+（targetSdk 36）必须给 flag ⇒ `registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)`（`SDK_INT >= TIRAMISU` 分支），低版本走两参重载。
+- 收到 `ACTION_SCREEN_ON`：拿 `PARTIAL_WAKE_LOCK`（10s 自动释放，防握手途中又睡着）→ 若当前没有会话（`!isStart && !isAudioStart`）就调 `FFI.startService()`。后者是 Rust 的 JNI 入口 `Java_ffi_FFI_startService`（`src/flutter_ffi.rs:3113`，本补丁后行号）＝ `stop-service=""` + `RendezvousMediator::restart()` ⇒ 中继连接立刻重建，一秒内重新在服务器上注册；有会话时不动它（会话有自己的连接）。
+- 与 §1.1 串起来：`Java_ffi_FFI_startService` 里先 `apply_baked_server()` ⇒ **每次亮屏唤起都会重新确认预定义中继**。
+
+必须知道的限制（Android 自身，不是补丁引入）：
+
+1. 动态接收器随进程存活。`force-stop`（设置里「强制停止」）或系统彻底杀进程后没人监听亮屏 ⇒ 下次开机由 `BootReceiver` 恢复；`onStartCommand` 返回 `START_NOT_STICKY`（改后 `:436`，上游有意如此，sticky 的新实例会丢失控制权）。
+2. Doze / 厂商省电（华为、小米、OPPO 的「自启动」「后台运行」）会把服务整组冻结 ⇒ 通知里点不掉，但要在系统设置里给：电池优化白名单（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 已声明）、自启动/关联启动允许、锁屏后台运行。`adb shell dumpsys deviceidle whitelist +<package>` 可加白名单。
+3. 灭屏期间中继连接仍会被 Doze 拖慢/断开，「唤起」发生在亮屏那一刻（这正是本条要解决的）。要「灭屏也秒达」需 `电池优化白名单 + 关闭 Doze`，或改用 `AlarmManager` 心跳（本补丁没加，避免多一套定时器影响稳定性）。
+4. `MainService` 的 `foregroundServiceType="specialUse|mediaProjection|microphone"`（`AndroidManifest.xml:95`）不变；Android 14+ 前台服务类型要求已满足。
+
+## 6. 编译与部署
+
+```powershell
+# Windows（需要 rust+MSVC、vcpkg(VCPKG_ROOT)、flutter SDK）
+powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -ProductName Remote
+#  = strip-assets → cargo build --release --lib --features flutter,hwcodec,stealth → flutter build windows
+# 中继服务器写死在二进制里（开机即连，见 §1.1）：
+powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -ProductName Remote -Server rs.example.com -Key '<pubkey>' -Api https://api.example.com -Relay 1.2.3.4:21117
+
+# 目标机上一次性首次授权（管理员 PowerShell）
+powershell -ExecutionPolicy Bypass -File stealth\deploy-windows.ps1 -Password <pw> [-Id <固定ID>] [-Server <自建中继主机> -Key <该服务器公钥> -Api <api> -Relay <host:port>] [-Task]
+powershell -ExecutionPolicy Bypass -File stealth\deploy-windows.ps1 -Status     # 只查状态
+```
+
+Linux / macOS：
+
+```bash
+bash stealth/strip-assets.sh
+RUSTDESK_STEALTH_SERVER=rs.example.com RUSTDESK_STEALTH_KEY='<pubkey>' \
+  cargo build --release --lib --features flutter,hwcodec,stealth
+sudo bash stealth/deploy-linux.sh -p <pw> [-i <id>] [-s <host> -k <key> -A <api> -R <relay>]   # 详见脚本用法头
+# 或直接：sudo <app> --silent-install && sudo <app> --stealth authorize --password <pw>
+```
+
+Android：`--features flutter,stealth,mediacodec`（+`hwcodec`）编 `librustdesk.so`，`strip-assets.sh` 换 `mipmap-*`，再 `flutter build apk`。Android 没有 CLI，首次授权 = 首次打开授予权限 + 设固定密码 + 打开「永久密码」/`approve-mode=password`（可用 custom client 的内置 option 预先写死）。
+
+### 6.1 GitHub Actions 出各平台测试包（`.github/workflows/stealth-build.yml`）
+
+手动触发：Actions → **Stealth Build** → Run workflow。**分支决定变体**：在 `stealth` 上跑 = 软版，在 `stealth-hard` 上跑 = 硬版（两分支同一份工作流文件，靠 `VARIANT` 区分）。推送这两个分支不会触发上游任何 CI（上游只在 `master` push / PR 上跑）。
+
+inputs：
+
+- `targets`：`all`（windows + linux + macos + android）或单平台；`ios` 只能单独选 —— iOS 当不了被控端，产物只当「编得出来、链接得过」的证明，且未签名。
+- `stealth-server` / `stealth-key` / `stealth-api` / `stealth-relay`：编译期内置中继（`RUSTDESK_STEALTH_*` → `stealth::BAKED_*`，见 §1.1）。留空 = 不内置（行为同从前）。
+- `strip-brand`：软版构建前把品牌图换成空白（`stealth/strip-assets.sh`）；硬版资源在树内已是空白，此开关无效。
+
+产物（每个 job 一个 artifact，名字里带变体）：
+
+| 平台 | artifact | 拿到后怎么用 |
+|---|---|---|
+| Windows x86_64 | `stealth-<变体>-windows-x86_64`（zip，可直接跑的目录） | 解压 → 管理员 `rustdesk.exe --silent-install` → `rustdesk.exe --stealth authorize --password <pw>`（或 `stealth\deploy-windows.ps1`） |
+| Linux x86_64 | `...-linux-x86_64-deb`、`...-linux-x86_64-bundle` | `sudo dpkg -i` 后 `sudo bash stealth/deploy-linux.sh -p <pw>`；bundle 是免安装的 flutter 目录（glibc 2.35 ⇒ Ubuntu 22.04+） |
+| macOS x86_64 / aarch64 | `...-macos-<arch>`（未签名 dmg） | 装好后 `sudo <app> --install-service && sudo <app> --stealth authorize --password <pw>`；未签名 ⇒ 右键打开或 `xattr -dr com.apple.quarantine` |
+| Android arm64-v8a / armeabi-v7a / x86_64 | `...-android-<abi>`（debug 签名 apk，不需要你自己的 keystore） | 直接装；首次打开授权 + 设永久密码（Android 无 CLI，见 §5.1） |
+| iOS aarch64 | `...-ios-aarch64`（未签名 ipa） | 仅证明 iOS 侧编译/链接通过、品牌资源已空 |
+
+几个必须这么做的点：
+
+1. 桥接码（`src/bridge_generated*.rs`、`flutter/lib/generated_bridge*.dart`、`Runner/bridge_generated.h`）被 `.gitignore`，所以 job `bridge` 直接调上游 `bridge.yml`，其余 job `download-artifact` 解回原位。
+2. 顺序：cargo 先产出 `librustdesk.dll` / `liblibrustdesk.so` / `liblibrustdesk.a`，flutter 的 CMake / Xcode 只负责拷贝（`flutter/windows/CMakeLists.txt:106`、`flutter/linux/CMakeLists.txt:192`、`flutter/ios/Runner.xcodeproj` 按路径引用）。
+3. `stealth` feature 通过 `RUSTDESK_CARGO_EXTRA_FEATURES` 注入：`build.py::get_features()` 与 `flutter/ndk_*.sh`、`flutter/ios_arm64.sh` 都读这一个变量 ⇒ CI 仍然走上游的 `build.py`/脚本，上游改脚本这里跟着受益。
+4. 工具链钉法与上游 `flutter-build.yml` 一致（Rust 1.75 / macOS Rust 1.81 / Flutter 3.24.5 / NDK r28c / 同一个 `VCPKG_COMMIT_ID`），桥接码与 vcpkg 基线才不会漂。
+5. macOS 两个 arch 都用 Flutter 3.24.5 ⇒ 全平台只需一份桥接码。arm64 仍要把 deployment target 一路 sed 到 12.3（`build.py` / `Podfile` / `Cargo.toml` / `Runner.xcodeproj` 四处，工作流有这步）；`--screencapturekit`（cpal 的 ScreenCaptureKit 音频后端）没开，上游只在 arm64 + Flutter 3.44 那条腿用它，要开得连桥接码一起换成 `bridge-artifact-flutter-3.44` 并照抄上游 `flutter-build.yml` 的 arm64 步骤。
+6. Android 里 `flutter/ndk_*.sh` 产的 `.so` 要拷到 `flutter/android/app/src/main/jniLibs/<abi>/`（`flutter/.gitignore:40` 把 jniLibs 排除了），gradle 只从那里取；apk 用 `--split-per-abi` 且把 `build.gradle` 的 `signingConfigs.release` 换成 `debug` ⇒ 不需要你自己的 keystore 也能侧装。
+7. 冒烟：windows 产物 `rustdesk.exe --stealth status`、linux 产物 `bundle/rustdesk --stealth status`，都断言输出含 `stealth: build=`（即部署脚本要用的那条 CLI 在新产物里活着）；硬版另加一步 `cargo check --locked --bins --features stealth`（在 `crate-type` 被 sed 成 `cdylib` 之前跑，否则 bin 没有 rlib 可链，失败原因就假了），依据见 `stealth/README-HARD.md`。
+8. **本地 rustc 比 CI 新，别只靠本地编译**。CI 钉 1.75（macOS 1.81），1.83 才把 `Option::unwrap_or` 变成 const fn ⇒ 首跑就是因为 `option_env!("...").unwrap_or("")` 写在 `const` 里挂在三个平台的 cargo 步骤上（E0015 / E0658）。现在 `BAKED_*` 用 `match` 写法。改过 rust 代码后先本地按 CI 的版本过一遍：`rustup toolchain install 1.75.0 --profile minimal` 然后 `cargo +1.75.0 check --locked --lib --no-default-features --features use_dasp,stealth`（不开 flutter ⇒ 不需要桥接码；`inline`/sciter 那套也照样编）。
+9. windows job 里凡 *nix 写法（`$VCPKG_ROOT/vcpkg install ...`）必须 `shell: bash`。默认 pwsh 会把 `$VCPKG_ROOT/vcpkg` 当成「变量 `/` 表达式」⇒ `ParserError: You must provide a value expression following the '/' operator`；上游 windows 各腿都钉 bash，失败时那串 `find … -name '*.log'` 打印也是上游的（vcpkg 自己只说「see build logs」）。
+10. linux apt 清单里 `libunwind-dev` 不能省：`libgstreamer1.0-dev` 在 ubuntu-22.04 上硬依赖它而 runner 镜像不预装，缺了就是 `E: Unable to correct problems, you have held broken packages.`（上游 `ci.yml` / `flutter-build.yml` 的 linux 腿都有这一项）。
+11. android job 也要显式钉 Rust（`dtolnay/rust-toolchain` + `RUST_VERSION`），不能只 `rustup target add` 用 runner 自带工具链 —— 那会让 `.so` 的 ABI 随镜像漂，也和上游不一致。
+12. 每个 leg 的 vcpkg 步骤两侧都挂上游自带的 `.github/actions/vcpkg-cache-restore` / `-save`（`name` 用 Rust target 三元组，跟上游同名同 key），所以 opus / libvpx / aom / ffmpeg / sodium 这些端口第二趟起直接下预编译包；key 前缀一致 ⇒ 上游 master push 存的缓存这里也能命中。`if: always()` 是为了「这轮后面失败了、但端口编出来了也照样存下来」。
+13. NDK sysroot 里放 `libc++_shared.so` 的目录名**不总是** Rust target 名：32 位 arm 的 NDK 目录是 `arm-linux-androideabi`，Rust target 是 `armv7-linux-androideabi`。上游 `flutter-build.yml` 两处都是硬编码，我这里改成 matrix 里的 `ndklib` 列（arm64/x86_64 两者同名，所以只有 armv7 会挂：`cp: cannot stat '.../sysroot/usr/lib/armv7-linux-androideabi/libc++_shared.so'`）。
+14. Android 侧只能用公开 SDK 里的符号：`Notification.CATEGORY_MINIMAL` 看着像是「Android 15 最小提醒」的正解，其实 android.jar 里根本没有这个常量（AOSP 把它藏在 framework/SystemUI 内部），Kotlin 直接 `Unresolved reference 'CATEGORY_MINIMAL'` ⇒ `:app:compileReleaseKotlin` 挂、整条 apk 腿挂。静音靠 `IMPORTANCE_MIN` 渠道 + `PRIORITY_MIN` + `setVisibility(VISIBILITY_SECRET)` + `setSilent(true)` + `setLocalOnly(true)`（都是 `NotificationCompat` 公开 API）。
+
+## 7. 注意 / 遗留
+
+1. **无头 CM ⇒ 只能密码连接**：没有「点接受」的 UI。`authorize` 已把 `approve-mode` 锁成 `password`；若手动改回 `click`/`both`，连接会卡在等待接受（这是已知限制，不是 bug）。
+2. **改 option 要让服务进程重新读配置**：走 `--option` / `--stealth on|off`（经 IPC 写服务端配置）；纯 `Config::set_option` 只影响当前进程。
+3. 运行期开关是**按用户**的（option 在各自配置文件里）；要做到「整机永远隐密」就编译 `stealth` feature。授权标记会经 IPC 让别的用户进程也看得到（`src/stealth.rs::authorized_from_service()`，一次 `ipc::get_options()`）。
+4. 隐密 ≠ 改名：进程名/服务名/窗口标题仍来自 `get_app_name()`（`src/common.rs:1235`）。要中性化就用 custom client：exe 同级的 `custom.txt`（`load_custom_client` `src/common.rs:2518`、`read_custom_client` `:2616`）+ `src/naming.rs`；custom.txt 的 advanced settings 还能把 `stealth-mode`、`conn-type=incoming`、`disable-settings`、`disable-installation` 作为内置/硬 option 出厂写死（`libs/hbb_common/src/config.rs:2920/2929` 的 `is_incoming_only()`/`is_outgoing_only()`，安装时连托盘快捷方式都不写）。
+5. 隐私模式（全屏遮罩 `RustDeskPrivacyWindow`，`src/privacy_mode/win_topmost_window.rs`）默认关，本补丁不动它；隐密场景应保持关闭。
+6. 卸载/回滚：`--stealth off` 或 `--stealth reset`（清标记）+ 图标 `strip-assets.ps1 -Restore`；服务走上游 `--uninstall-service` / `--uninstall`。
+7. 首次授权前仍会出现安装页/主窗口（要把 ID 交给你）；已授权后双击 exe 只会「确保后台在跑」然后退出。安装包升级请用 `--silent-install`（隐密下不弹 Toast）。
+8. 本 fork 是 AGPL-3.0，fork 内没有上游授权记录；闭源商用「隐密版」需要 RustDesk 官方商业授权。
+9. **Linux / macOS 上 `--stealth` 要用 `sudo`（已安装机器）**：`--stealth status|authorize|server|pin` 已加进上游的「root CLI 走用户主 ipc」名单（`src/core_main.rs:962 is_user_main_ipc_scope_cli_command()`），所以 `sudo rustdesk --stealth authorize` 读到/写的是当前登录用户的 `<app>` 主 ipc（`/tmp/<app>-<uid>/ipc`），不是 root 自己的 `/tmp/<app>-0/ipc`。不加 `sudo` 时它读写的是当前用户自己的配置，已安装机器上服务侧看不到 ⇒ `--stealth status` 会显示未授权。Windows 不需要 `sudo`，管理员 PowerShell 即可。
+10. 隐密代码里所有 ipc 调用（读授权标记、推 option、设固定密码、取 id）都走 `src/stealth.rs::ipc()`：在独立工作线程上跑（那些 `ipc::*` 包装各自 `#[tokio::main(flavor="current_thread")]`，在已有 runtime 的线程上直接调会 panic），并且把 Linux/macOS 的 `UserMainIpcScope`（thread-local，`src/ipc.rs:119-157`）带到工作线程上，失败只记日志不炸进程。
+
+## 8. 自查
+
+```
+rustdesk --stealth status        # build=true active=true authorized=true approve-mode=password ...
+rustdesk --get-id                # 连接用的 ID
+tasklist | findstr /i rustdesk   # 只应看到 <app>Service / rustdesk.exe --server / rustdesk.exe --cm
+```
+
+期望：服务 + `--server` + 无头 `--cm` 三类进程，没有任何窗口、托盘、任务栏项；Startup 文件夹里没有 `<app> Tray.lnk`。
+
+## 9. 本补丁的验证状态（诚实记录）
+
+- 已做：
+  - 所有改动的 `.rs` 通过 `rustfmt --edition 2021 --config skip_children=true` 解析；其中 `src/stealth.rs` 本身 `--check` 干净，其余文件的 rustfmt 差异都在未改动的旧代码里（不做无关格式化）。
+  - 逐个核对用到的上游符号（本仓库 v1.5.5 实际签名）：`ipc::{get_options,set_options,set_option,set_permanent_password,get_id}`（前两个是 `#[tokio::main]` 同步包装，不能在 async 里调）、`Config::{get_option,set_option,has_permanent_password}`、`base::config::keys::OPTION_*`（注意 key 常量在 `libs/base/src/config/keys.rs`，命名是 `OPTION_*`；`allow-hide-cm`/`stop-service` 在主 crate 里是字面量）、`platform::{is_installed,is_root,install_service`(→bool)`,`is_self_service_running`(仅 windows)`、`common::{check_process,run_me}`、`ui_cm_interface::{start_ipc,ConnectionManager{ui_handler},InvokeUiCM}`（8 个方法全部实现）、`ipc::start_pa`、`InvokeUiCM` 的 `Clone+Send`；Dart `bind.mainGetBuildinOption`、Kotlin `FFI.getBuildinOption`、`CLI --option/--password/--set-id/--get-id/--silent-install` 用法也核对过。
+  - `stealth_active()`/`switch_on()` 单测；4 个 `.ps1` 用 PowerShell AST 解析器过、2 个 `.sh` 过 `bash -n`。
+  - 补丁本身：在基线 commit（master `3f009d1`）的干净 worktree 上 `git apply --binary --check` 与 `git am` 都通过。
+- 未做：本机没有 vcpkg / cmake / nasm / perl / flutter SDK（`openssl` 用 `vendored`，需要 perl+nasm），**没有跑过完整 `cargo build`/`cargo test --lib`/`flutter build`**。请在有工具链的机器上跑：
+  `cargo build --release --lib --features flutter,stealth`（Windows 另加 `hwcodec`）、`cargo test --lib --features flutter,stealth`、`flutter build windows/apk`，按报错微调。
+  也可以直接跑 §6.1 的工作流（两个分支各一份），首跑就是真机全平台编译；首跑最容易出问题的环节是 vcpkg 依赖编译与 flutter SDK 版本，不在本补丁的改动范围内。
