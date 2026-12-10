@@ -168,6 +168,8 @@ powershell -ExecutionPolicy Bypass -File stealth\deploy-windows.ps1 -Password <p
 powershell -ExecutionPolicy Bypass -File stealth\deploy-windows.ps1 -Status     # 只查状态
 ```
 
+不想装服务/写注册表（绿色单 exe、放哪都能跑）走另一条：产物 `stealth-<soft|hard>-portable-windows-x86_64.exe`，见 §6.4。
+
 Linux / macOS：
 
 ```bash
@@ -288,6 +290,69 @@ id=217581503   server/key/api/relay: baked="" current=""（未预置中继）
 
 行为校验用 `build\local-verify.ps1`（清单 + 品牌图 + `--stealth status` + `-Run` 无窗口/进程/监听检查）。注意 `authorized=false` 时首次授权还没做，`-Run` 一定会看到窗口 —— 先把「安装 + 固定密码」跑完（`--silent-install` 然后提权 `--stealth authorize --password <pw>`）再验隐密行为。
 
+### 6.4 Windows 绿色单文件（portable，一个 exe）
+
+**先说清为什么 flutter 版必然是一堆 dll**（91 文件 / 74 MB，不是配置没调对）：
+
+| 文件 | 为什么在 |
+|---|---|
+| `rustdesk.exe` 376 KB | 只是 flutter 的 Win32 runner 壳（`flutter/windows/runner/main.cpp`），`BINARY_NAME` 见 `flutter/windows/CMakeLists.txt:7` |
+| `flutter_windows.dll` 18 MB | flutter 引擎官方只发 dll（Skia/合成栈在里面），按文件名加载 ⇒ 没法静态链进 exe |
+| 12 个 `*_plugin.dll` | 每个 flutter 插件在 CMake 里都是独立 dll：desktop_drop、desktop_multi_window、file_selector_windows、flutter_custom_cursor、flutter_gpu_texture_renderer、screen_retriever、texture_rgba_renderer、uni_links_desktop、url_launcher_windows、window_manager、window_size |
+| `dylib_virtual_display.dll` 300 KB | `libs/virtual_display/dylib` 单独 cargo 编，运行期按名字加载（见 §6.3 坑 6） |
+| `librustdesk.dll` 37.6 MB | rustdesk 核心是 `crate-type = ["cdylib", ...]`（`Cargo.toml:13`），runner 经 frb bridge FFI 调它，`flutter/windows/CMakeLists.txt:106-108` 把它当 runtime 组件拷过去 |
+| `data\flutter_assets` | 字体 / 图片 / l10n，运行期按路径读 |
+
+「单 PE」在 flutter 线上做不到；老 sciter 线也不行 —— `inline` feature（`build.py:318`）只把 UI 的 css/tis 文本内联进 exe，`sciter-rs` 依赖是 `branch = "dyn"`，sciter.dll 仍然要落盘。所以绿色单文件只能是「一个 exe + 首启动自解压」。
+
+**做法 = 上游自带的 packer**（`libs/portable`，即 `build.py:888-903` 那条没传 `--skip-portable-pack` 的路）：`generate.py` 把整个 bundle 用 brotli(level 11) 压成 `data.bin`，`bin_reader.rs:10` 的 `include_bytes!` 烘进 packer exe，同时烘一份 `app_metadata.toml` 的时间戳。CI 已经出这个产物：`stealth-<soft|hard>-portable-windows-x86_64.exe`（windows 腿的 `Pack single-file portable` + `Smoke test the single file` 两步）。本机对应 `build\local-portable-pack.ps1`：
+
+```powershell
+# soft：载荷就是本机 soft 产物目录，主 exe 改名 => 进程名和解压目录都跟着变
+powershell -NoProfile -ExecutionPolicy Bypass -File build\local-portable-pack.ps1 `
+  -Payload build\out\portable-src -ExeName stealth-soft.exe `
+  -Out build\out\stealth-soft-portable-windows-x86_64.exe
+# hard：载荷取 hard worktree 的产物，packer 仍在 soft 树里编（libs/portable 是所在树的
+# workspace 成员，exe 内容只取决于烘进去的 data.bin，跟哪个树编的无关 ⇒ 复用依赖少编 2 分钟）
+powershell -NoProfile -ExecutionPolicy Bypass -File build\local-portable-pack.ps1 `
+  -Payload build\out\portable-src-hard -Src E:\work\rustdesk-hard\build\out\stealth-hard-release-windows-x86_64 `
+  -ExeName stealth-hard.exe -Out build\out\stealth-hard-portable-windows-x86_64.exe
+```
+
+本机实测（都是 release / 精简档 `flutter,stealth`）：
+
+| 变体 | 载荷目录 | blob（烘进 exe 的 `data.bin`） | 单 exe |
+|---|---|---|---|
+| soft | 91 文件 / 77 495 160 B（`librustdesk.dll` 37 590 528） | 23 124 898 B | **23 961 088 B = 22.9 MB** |
+| hard | 91 文件 / 75 214 200 B（`librustdesk.dll` 35 309 568，物理删了 sciter UI ⇒ 少 2.2 MB） | 22 400 306 B | **23 236 608 B = 22.2 MB** |
+
+`generate.py` brotli-11 压缩约 145 s，packer 全量编 50 s（复用同一棵树的依赖时约 20 s）。跑法与目录包完全一致：
+
+```
+stealth-soft-portable-windows-x86_64.exe --stealth status   → build=true active=true authorized=false ... id=217581503
+                                     --get-id               → 217581503（二次启动 329 ms，只打 skip xxx.dll）
+                                     --server               → 被控端进程 = %LOCALAPPDATA%\stealth-soft\stealth-soft.exe
+stealth-hard-portable-windows-x86_64.exe --stealth status   → 同上，被控端进程 = %LOCALAPPDATA%\stealth-hard\stealth-hard.exe
+```
+
+绿色语义（这就是它和 zip 包的差别）：
+
+- 首启动把 91 个文件解压到 `%LOCALAPPDATA%\<载荷 exe 名>\`（soft 实测 93 文件 / 77.6 MB，hard 93 文件 / 75.4 MB，多的两份是 `meta.toml` 和隐私模式用的 `RuntimeBroker_rustdesk.exe`）；exe 里烘的时间戳一致就复用（打 `skip`），换了新版本才重建。
+- **不写注册表、不进 `Program Files`、不装服务** ⇒ 也就没有自启。绿色常驻用计划任务：
+  `schtasks /Create /TN stealth /SC ONLOGON /TR "\"C:\path\stealth-soft-portable-windows-x86_64.exe\" --server"`
+  反过来，愿意放弃绿色就用它自带的 `--silent-install`（我们的 `#[cfg(windows)]` CLI：解压 → 装服务 → 固定密码一步完成）。
+- 载荷里的主 exe 改名成 `stealth-soft.exe` / `stealth-hard.exe` 是刻意的：packer 的解压目录和进程名都跟着它（`src/main.rs app_dir_name`），而 zip 包里保留 `rustdesk.exe`（`res/msi`、`stealth/deploy-windows.ps1` 按这个名字找路径）。
+- 单文件上 `--stealth authorize --password <pw>`、`--stealth server` 一样能用（配置还是 `%APPDATA%\RustDesk`）。
+
+坑：
+
+1. `generate.py` 要 python 的 `brotli`（CI 里加了 `pip install -r libs/portable/requirements.txt`）。
+2. packer 是 **workspace 成员**（`Cargo.toml:224`）⇒ 产物在仓库根 `target/release/rustdesk-portable-packer.exe`，不在 `libs/portable/target`。
+3. packer 解压后 `spawn` 完就退出（`main.rs execute()`），`--stealth status` 那行是孙进程写在继承的句柄上的 ⇒ 冒烟测试必须轮询输出文件，不能假定 `cmd /c` 返回时输出已落地。
+4. `libs/portable/data.bin` 和 `app_metadata.toml` 是构建产物（时间戳要烘进 exe），已加进 `libs/portable/.gitignore`，别提交。
+5. 单 exe 自己的图标仍是上游 `res/icon.ico`（`libs/portable/build.rs` 写死 `../../res/icon.ico`）；soft 的品牌中性化只做了 flutter 侧资源 ⇒ 连 exe 图标一起中性化得改 build.rs 的图标路径。hard 分支已把 exe 的版本信息烘成中性（`flutter/windows/runner/Runner.rc:93-98`：`ProductName=Remote`、`OriginalFilename=remote.exe`），soft 那份还是 `RustDesk`。
+6. `-e` 指的路径必须在 `-f` 目录里面（generate.py 会校验），改名要在 generate 之前做。
+
 ## 7. 注意 / 遗留
 
 1. **无头 CM ⇒ 只能密码连接**：没有「点接受」的 UI。`authorize` 已把 `approve-mode` 锁成 `password`；若手动改回 `click`/`both`，连接会卡在等待接受（这是已知限制，不是 bug）。
@@ -327,3 +392,8 @@ tasklist | findstr /i rustdesk   # 只应看到 <app>Service / rustdesk.exe --se
 - **CI 全绿**：`stealth`（run 48500307033）与 `stealth-hard`（run 48500323351）两条 run `completed/success`，非 skipped 的 job（bridge ×2 + windows + linux + macos×2 + android×3）全部 `success`，ios 在 `targets=all` 下 skipped。产物复核：`stealth-hard-1.5.5-windows-x86_64.zip`（15 顶层文件 / 91 文件 / 75.6 MB）里 `rustdesk.exe --stealth status` = `build=true active=true authorized=false`，`data/flutter_assets/assets/icon.svg` 85 B、`scam.png` 133 B（已空白）。
 - **本机 Windows 编译跑通**（§6.3）：`cargo build --locked --features flutter,stealth --lib --release` + `flutter build windows --release` ⇒ `build\out\stealth-soft-release-windows-x86_64`（15 / 91 / 73.9 MB，与 CI 包逐项对齐，差的 1.7 MB 是没编 `hwcodec`/`vram`），包内 `--stealth status` 输出 `build=true active=true authorized=false`、`id=217581503`、服务器未预置。
 - **仍未做**：`cargo test --lib`（本机只编不测）、iOS 腿（两次都在 macOS runner 队列被取消，见坑 22，`runs-on` 已改 `macos-latest` 待跑）、「安装 + `--stealth authorize` ⇒ 永不出窗口」的真机行为（本机不装服务，见 §7 前置条件）。
+
+2026-12-10 晚更新（Windows 绿色单文件，见 §6.4）：
+
+- **工作流已加单文件产物**：windows 腿在原来的 zip `Pack`/`Upload` 之后多了 4 步 —— 装 `brotli` → 把载荷主 exe 改名成 `stealth-<variant>.exe` 后跑 `libs/portable/generate.py`（brotli-11 压成 `data.bin` 烘进 packer）→ `Smoke test the single file`（轮询孙进程写的 `--stealth status`）→ `Upload single file`。YAML 用 `python -c "yaml.safe_load(...)"` 解析过，步骤顺序确认（zip 先出，`rustdesk.exe` 名字保留在 zip 里）。**这个 workflow blob 还没跑过 CI**：要两分支各发一次 `targets=windows` 才复绿（windows 腿 ~35 计费分钟 + 打包 ~3 分钟）。
+- **本机两个变体的单文件都实测过**（release / 精简档 `flutter,stealth`）：soft `23 961 088 B`、hard `23 236 608 B`；`--stealth status` / `--get-id` / `--server` 都跑通，被控端进程分别是 `%LOCALAPPDATA%\stealth-soft\stealth-soft.exe`、`%LOCALAPPDATA%\stealth-hard\stealth-hard.exe`，`taskkill` 后无残留。hard 是在 worktree `E:\work\rustdesk-hard`（`git worktree add` + **`git submodule update --init --recursive`**（`libs/hbb_common` 是子模块，新 worktree 不 init 就报 `failed to read libs/hbb_common/Cargo.toml`）+ 从 soft 树拷 gitignored 的 bridge 生成文件）编的：cargo 6m54s、`dylib_virtual_display` 1m04s、`flutter build windows --release` 133s。

@@ -20,6 +20,8 @@
 #
 # What you get per run (Actions -> Stealth Build -> Run workflow):
 #   windows x86_64   zip of the runnable folder  -> rustdesk.exe --silent-install, --stealth authorize
+#                    + one self-extracting exe (stealth-<variant>-portable-windows-x86_64.exe),
+#                      the same bundle as a single file: see "Pack single-file portable" below
 #   linux  x86_64    .deb (+ the raw flutter bundle as a tar.gz)
 #   macos  x86_64 / aarch64   unsigned .dmg
 #   android arm64 / armv7 / x86_64   debug-signed .apk (installs without your own keystore)
@@ -296,6 +298,55 @@ jobs:
         with:
           name: stealth-${{ env.VARIANT }}-windows-x86_64
           path: stealth-${{ env.VARIANT }}-${{ env.VERSION }}-windows-x86_64.zip
+          if-no-files-found: error
+
+      - name: Install the packer's dep
+        run: python3 -m pip install --quiet -r .\libs\portable\requirements.txt
+
+      - name: Pack single-file portable
+        # One exe instead of a folder, with upstream's own packer. `build.py` does this itself when
+        # `--skip-portable-pack` is NOT passed (build.py L888-903); we pass that flag for the zip
+        # above, and do the pack here so both artifacts ship.
+        # generate.py brotli-compresses the whole bundle into libs/portable/data.bin, which
+        # `include_bytes!` bakes into the packer exe (libs/portable/src/bin_reader.rs), and then
+        # cargo-builds it -- libs/portable is a workspace member, so this reuses this job's cache.
+        # The payload exe is renamed to stealth-<variant>.exe first: the packer's extraction dir
+        # (%LOCALAPPDATA%\<exe stem>, src/main.rs app_dir_name) and the process name both follow
+        # that name, which is the point of a stealth build. The zip keeps rustdesk.exe, because the
+        # installed flow (res/msi, stealth/deploy-windows.ps1) expects that name.
+        run: |
+          $main = "stealth-${{ env.VARIANT }}.exe"
+          Move-Item ./rustdesk/rustdesk.exe "./rustdesk/$main"
+          python3 .\libs\portable\generate.py -f ./rustdesk -o ./libs/portable -e "./rustdesk/$main"
+          if ($LASTEXITCODE -ne 0) { throw "generate.py exited with $LASTEXITCODE" }
+          if (-not (Test-Path ./target/release/rustdesk-portable-packer.exe)) { throw "no packer output" }
+          Move-Item ./target/release/rustdesk-portable-packer.exe ./stealth-${{ env.VARIANT }}-portable-windows-x86_64.exe
+          Get-Item ./stealth-${{ env.VARIANT }}-portable-windows-x86_64.exe |
+            ForEach-Object { "single file: $($_.Name)  $([math]::Round($_.Length/1MB,1)) MB" }
+
+      - name: Smoke test the single file
+        # The packer extracts, spawns the extracted exe and exits (src/main.rs execute()), so the
+        # status line is written by a grandchild on the inherited handle: wait for the marker rather
+        # than assuming the handle is drained by the time cmd /c returns.
+        timeout-minutes: 5
+        run: |
+          $exe = "./stealth-${{ env.VARIANT }}-portable-windows-x86_64.exe"
+          cmd /c "$exe --stealth status > portable-status.txt 2>&1"
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            if ((Test-Path portable-status.txt) -and ((Get-Content portable-status.txt -Raw) -match 'stealth: build=')) { $ok = $true; break }
+            Start-Sleep -Milliseconds 500
+          }
+          Get-Content portable-status.txt -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "the portable exe produced no --stealth status output" }
+          Get-Process -Name "stealth-${{ env.VARIANT }}" -ErrorAction SilentlyContinue |
+            ForEach-Object { Stop-Process -Id $_.Id -Force }
+
+      - name: Upload single file
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: stealth-${{ env.VARIANT }}-portable-windows-x86_64
+          path: stealth-${{ env.VARIANT }}-portable-windows-x86_64.exe
           if-no-files-found: error
 
   linux:
