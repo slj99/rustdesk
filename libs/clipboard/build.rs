@@ -1,4 +1,3 @@
-#[cfg(target_os = "windows")]
 fn build_c_impl() {
     let mut build = cc::Build::new();
 
@@ -30,6 +29,13 @@ fn build_c_impl() {
 }
 
 fn main() {
-    #[cfg(target_os = "windows")]
-    build_c_impl();
+    // `#[cfg(target_os = "windows")]` here is the HOST os, which is wrong when the build
+    // is cross-compiled: building the darwin target from Windows used to compile
+    // src/windows/wf_cliprdr.c for a mac and die on `ole2.h`. Gate on the target cargo
+    // reports to build scripts; host==target builds (Windows on Windows, mac on mac)
+    // behave exactly as before.
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "windows" {
+        build_c_impl();
+    }
 }

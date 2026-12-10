@@ -1,4 +1,3 @@
-#[cfg(windows)]
 fn build_windows() {
     let file = "src/platform/windows.cc";
     let file2 = "src/platform/windows_delete_test_cert.cc";
@@ -13,7 +12,6 @@ fn build_windows() {
     println!("cargo:rerun-if-changed={}", file2);
 }
 
-#[cfg(target_os = "macos")]
 fn build_mac() {
     let file = "src/platform/macos.mm";
     let mut b = cc::Build::new();
@@ -108,11 +106,16 @@ fn main() {
     install_android_deps();
     #[cfg(all(windows, feature = "inline"))]
     build_manifest();
-    #[cfg(windows)]
-    build_windows();
+    // These used to be HOST-level `#[cfg(windows)]` / `#[cfg(target_os = "macos")]` gates,
+    // which is wrong when cross-compiling: building the darwin target from Windows compiled
+    // src/platform/windows.cc (and linked WtsApi32) while skipping the mac platform glue in
+    // src/platform/macos.mm. Dispatch on the target cargo reports instead; host==target
+    // builds (Windows on Windows, mac on mac) keep doing exactly what they did before.
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if target_os == "windows" {
+        build_windows();
+    }
     if target_os == "macos" {
-        #[cfg(target_os = "macos")]
         build_mac();
         println!("cargo:rustc-link-lib=framework=ApplicationServices");
     }
