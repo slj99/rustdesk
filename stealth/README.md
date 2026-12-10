@@ -271,6 +271,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build\local-verify.ps1 -Run 
 5. `bindgen` 找不到 libclang ⇒ 设 `LIBCLANG_PATH`（脚本已自动探测）。
 6. **`dylib_virtual_display.dll` 要单独编**：它不是 rustdesk lib 的依赖（`libs/virtual_display/src/lib.rs` 运行期按名字加载），`cargo build --lib` 不会产出它；`build.py`（L945-949）先 `cd libs/virtual_display/dylib && cargo build --release`，脚本照做。
 7. 精简档 features = `flutter,stealth`，CI 的 windows 腿是 `flutter,hwcodec,vram,stealth`（`build.py --hwcodec --vram`）⇒ 本机包缺硬编解码/显存拷贝（对隐密行为校验无影响，体积/硬件加速有差）；要对齐就补装 vcpkg 的 `ffmpeg`/`mfx-dispatch` 端口并加 `-ExtraFeatures stealth,hwcodec,vram`。
+8. **flutter 3.24.5 认不出 VS2026**：`packages/flutter_tools/lib/src/windows/visual_studio.dart` 的 `cmakeGenerator` 只把 major 17 映射成 `Visual Studio 17 2022`，其它一律 `Visual Studio 16 2019`；本机 vswhere 选出的是 VS2026（major 18）⇒ CMake 报「Visual Studio 16 2019 could not find any instance」。对策 = 给 SDK 打 `build\patches\flutter-vs2026-generator.patch`（major ≥17 也用 2022 生成器，实际由 VS2022 实例编译），脚本会自动打（幂等）。注意 `_majorVersion` 是 `int?`，补丁里得写 `(_majorVersion ?? 0) >= 17`，否则 flutter 工具快照都编不出来。
+9. **改了 SDK 源码要砸快照**：`bin\internal\shared.bat` 按 SDK 的 *git revision* 缓存 `flutter_tools.snapshot`，工作树被改不会触发重建 ⇒ 打完补丁删 `bin\cache\flutter_tools.stamp` + `flutter_tools.snapshot`（脚本已做）。
+10. 换过 CMake 生成器之后，`flutter\build\windows\x64\CMakeCache.txt` 里的 `CMAKE_GENERATOR` 还是旧的 ⇒ 报「generator : Visual Studio 17 2022 Does not match the generator used previously」；脚本会检测并删掉 `flutter\build\windows`。
+11. **magnum-opus 也要 vcpkg 头文件**：漏了 `opus` 端口时 cargo 在 `opus_ffi.h:1:10: fatal error: 'opus/opus_multistream.h' file not found` 处 panic（bindgen），报错发生在 `scrap` 之后，容易误判成 scrap 的问题。
+12. **`Start-Process -Wait -RedirectStandardOutput` 会假死**：flutter 步骤日志都写完了（`Built build\windows\x64\runner\Release\rustdesk.exe`），但 PowerShell 的 `-Wait` 等的是重定向管道 EOF，而 flutter 留下的孙进程还握着句柄 ⇒ 步骤永不返回，后面的拷 vdll / stage / 冒烟全不跑。脚本的 `Run-Step` 已改成 `cmd /c "<exe> <args> > log 2>&1"`（真文件句柄，孙进程继承也不挡退出）。补救不用重编：`-Only stage` 会把包拷到 `build\out`（顺手补 `dylib_virtual_display.dll` / pdb）。提权进程在普通 shell 里杀不掉（`taskkill` 拒绝访问），要么再开一个提权 shell 杀，要么忽略。
+13. `flutter pub get` 会顺手重写 `flutter/pubspec.lock`（只是给 git ref 加引号，2 行）⇒ 别提交，`git checkout -- flutter/pubspec.lock`。
+
+本机实测（release / soft）：`cargo build --lib --features flutter,stealth` 冷编 6m57s、`dylib_virtual_display` 1m46s、`flutter build windows --release` 124s；产物 `build\out\stealth-soft-release-windows-x86_64` = 15 个顶层文件 / 91 个文件 / 73.9 MB，与 CI 的 windows 包（15 / 91 / 75.6 MB）逐项对齐，差的 1.7 MB 就是 `hwcodec`/`vram`。包内品牌图（`icon.svg` 85 B、`scam.png` 133 B）已空白；直接跑包里的 `rustdesk.exe --stealth status`：
+
+```
+stealth: build=true active=true authorized=false allow-ui=false allow-client=false
+id=217581503   server/key/api/relay: baked="" current=""（未预置中继）
+```
+
+行为校验用 `build\local-verify.ps1`（清单 + 品牌图 + `--stealth status` + `-Run` 无窗口/进程/监听检查）。注意 `authorized=false` 时首次授权还没做，`-Run` 一定会看到窗口 —— 先把「安装 + 固定密码」跑完（`--silent-install` 然后提权 `--stealth authorize --password <pw>`）再验隐密行为。
 
 ## 7. 注意 / 遗留
 
