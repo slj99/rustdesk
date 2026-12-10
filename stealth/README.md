@@ -239,6 +239,39 @@ git diff --binary --output=../patches/rustdesk-stealth-hard.patch $base refs/hea
 
 复验（必须在干净基线上做，不能在分支工作树里）：`git worktree add --detach <tmp> $base`，进去 `git apply --binary --check` 再 `--apply` 两枚 patch，然后 `git add -A && git write-tree` 应当等于 `git rev-parse refs/heads/stealth-hard^{tree}`（= 打完全套等于硬版分支，一字不差）。当前实测：`--check`/`--apply` 全 ok、tree 一致 `True`。
 
+### 6.3 本机 Windows 编译（校验 + debug 用）
+
+`build\local-windows-build.ps1`（gitignored，不进交付树）= 本机构建入口，步骤与 CI 的 windows 腿一致：strip-assets → `cargo build --locked --features flutter,stealth --lib` → `flutter build windows` → 把 `dylib_virtual_display.dll` 拷进包 → 落到 `build\out\stealth-soft-<profile>-windows-x86_64` 并跑 `--stealth status`。
+
+```powershell
+# 一次 UAC 跑全程（flutter 的插件构建必须有符号链接权限，见下）
+powershell -NoProfile -ExecutionPolicy Bypass -File build\run-build-elevated.ps1 -Profile release -Only all
+powershell -NoProfile -ExecutionPolicy Bypass -File build\local-windows-build.ps1 -Only env      # 只自检工具链
+powershell -NoProfile -ExecutionPolicy Bypass -File build\local-verify.ps1 -Run                  # 校验行为
+```
+
+本机工具链（与 CI 钉的版本一一对应，装法见 `build\logs\install-*.ps1`）：
+
+| 组件 | 版本 | 装在哪 | 为什么必须 |
+|---|---|---|---|
+| Rust | `1.75.0`（`RUSTUP_TOOLCHAIN` 已在脚本里钉） | rustup | 同 CI `RUST_VERSION` |
+| VS 2022 BuildTools | 17.14 / MSVC 14.44 | `C:\Program Files (x86)\...\2022\BuildTools` | flutter 3.24.5 的 CMake 生成器写死 `Visual Studio 17 2022`，本机另装的 VS2026 不算 |
+| LLVM | 15.0.6（`C:\Program Files\LLVM\bin\libclang.dll` → `LIBCLANG_PATH`） | winget 钉版本 | bindgen（`Cargo.toml` + `libs/scrap/build.rs`）要 libclang |
+| NASM | 3.01（`D:\vcpkg\downloads\tools\nasm\nasm-3.01\`，脚本自动回退） | vcpkg 自带 | libjpeg-turbo / magnum-opus 汇编 |
+| vcpkg | `9e593bb1` + `x64-windows-static` 的 `aom libvpx libyuv opus` | `D:\vcpkg` | `libs/scrap/build.rs` 只 `find_package("libyuv")` + `gen_vcpkg_package("libvpx"/"aom")`，`magnum-opus` 的 build.rs 要 `opus/opus_multistream.h`（bindgen）；`ffmpeg()` 整块被注释、`libmfx` 属 hwcodec ⇒ 精简档不用编。装的时候在 vcpkg 根目录跑（在仓库目录里是 manifest 模式，`vcpkg install <pkg>` 会拒绝包名参数） |
+| Flutter | 3.24.5 + `.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff` | `D:\flutter\flutter` | 同 CI `FLUTTER_VERSION` + `Patch flutter` 步骤 |
+| bridge 生成文件 | 从 CI `bridge-artifact` 解包（`build\logs\get-bridge.ps1 -RunId <soft run>`） | `src/bridge_generated*.rs`、`flutter/lib/generated_bridge*.dart` | 这些文件 gitignored，本机没有就没法编 flutter |
+
+踩过的坑（本机侧，别重复）：
+
+1. **flutter 步骤必须跑在提权 token 里**：`flutter pub get/build` 检查符号链接权限；Developer Mode 打开（`HKLM\...\AppModelUnlock\AllowDevelopmentWithoutDevLicense=1`）后，非提权 token 仍没有 `SeCreateSymbolicLinkPrivilege`（该权限在登录时写进 token），提权 token 立刻有 ⇒ 用 `build\run-build-elevated.ps1`。
+2. **cargo 不能换 `CARGO_TARGET_DIR`**：`flutter/windows/CMakeLists.txt:104-108` 用 `../../target/{debug|release}/librustdesk.dll`（相对 `flutter/windows`）。
+3. **release 档 `strip = true`（`Cargo.toml [profile.release]`）⇒ 没有调试符号**；要下断点就 `-Profile debug`（dev 档 `debug = 1`，pdb 会自动拷进包里）。
+4. vcpkg 自带下载器在 python.org 上会卡死（0 字节十几分钟）⇒ 用 curl 先把 `python-3.14.2-embed-amd64.zip` 抓进 `D:\vcpkg\downloads\`（vcpkg 会用缓存文件）。
+5. `bindgen` 找不到 libclang ⇒ 设 `LIBCLANG_PATH`（脚本已自动探测）。
+6. **`dylib_virtual_display.dll` 要单独编**：它不是 rustdesk lib 的依赖（`libs/virtual_display/src/lib.rs` 运行期按名字加载），`cargo build --lib` 不会产出它；`build.py`（L945-949）先 `cd libs/virtual_display/dylib && cargo build --release`，脚本照做。
+7. 精简档 features = `flutter,stealth`，CI 的 windows 腿是 `flutter,hwcodec,vram,stealth`（`build.py --hwcodec --vram`）⇒ 本机包缺硬编解码/显存拷贝（对隐密行为校验无影响，体积/硬件加速有差）；要对齐就补装 vcpkg 的 `ffmpeg`/`mfx-dispatch` 端口并加 `-ExtraFeatures stealth,hwcodec,vram`。
+
 ## 7. 注意 / 遗留
 
 1. **无头 CM ⇒ 只能密码连接**：没有「点接受」的 UI。`authorize` 已把 `approve-mode` 锁成 `password`；若手动改回 `click`/`both`，连接会卡在等待接受（这是已知限制，不是 bug）。
