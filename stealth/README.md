@@ -323,7 +323,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build\local-portable-pack.ps
 
 | 变体 | 载荷目录 | blob（烘进 exe 的 `data.bin`） | 单 exe |
 |---|---|---|---|
-| soft | 91 文件 / 77 495 160 B（`librustdesk.dll` 37 590 528） | 23 124 898 B | **23 961 088 B = 22.9 MB** |
+| soft | 91 文件 / 77 495 672 B（`librustdesk.dll` 37 591 040，含 `authorize` 便携分支那次改动） | 23 124 414 B | **23 960 576 B = 22.9 MB** |
 | hard | 91 文件 / 75 214 200 B（`librustdesk.dll` 35 309 568，物理删了 sciter UI ⇒ 少 2.2 MB） | 22 400 306 B | **23 236 608 B = 22.2 MB** |
 
 `generate.py` brotli-11 压缩约 145 s，packer 全量编 50 s（复用同一棵树的依赖时约 20 s）。跑法与目录包完全一致：
@@ -343,15 +343,30 @@ stealth-hard-portable-windows-x86_64.exe --stealth status   → 同上，被控�
   反过来，愿意放弃绿色就用它自带的 `--silent-install`（我们的 `#[cfg(windows)]` CLI：解压 → 装服务 → 固定密码一步完成）。
 - 载荷里的主 exe 改名成 `stealth-soft.exe` / `stealth-hard.exe` 是刻意的：packer 的解压目录和进程名都跟着它（`src/main.rs app_dir_name`），而 zip 包里保留 `rustdesk.exe`（`res/msi`、`stealth/deploy-windows.ps1` 按这个名字找路径）。
 - 单文件上 `--stealth authorize --password <pw>`、`--stealth server` 一样能用（配置还是 `%APPDATA%\RustDesk`）。
+- `authorize` 在**未安装（绿色）状态**下走的是便携分支（`src/stealth.rs::authorize()` 的 `!is_installed()` 分支）：写固定密码 + 写锁死 option + 拉起 `--server`，**不装服务、不要求管理员**；已安装状态仍走原路径（IPC 设密码 + `install_service()`）。便携分支的输出会直接告诉你缺了什么：
+
+  ```
+  .\stealth-soft-portable-windows-x86_64.exe --stealth authorize --password 123456
+    Stealth authorized (portable build, no boot service): approve-mode=password, permanent password
+    required, tray and windows disabled. `--server` is running now; to keep it running after a
+    reboot add a logon task: schtasks /Create /F /TN stealth /SC ONLOGON /TR "<this exe> --server". id=217581503
+  ```
+
+  落盘复核（`%APPDATA%\RustDesk\config\`）：`RustDesk2.toml [options]` 里 `stealth-mode='Y'`、`stealth-authorized='Y'`、`approve-mode='password'`、`verification-method='use-permanent-password'`、`allow-hide-cm='Y'`、`hide-tray='Y'`、`enable-check-update='N'`、`allow-auto-update='N'`；`RustDesk.toml` 里 `password` 已写。之后 `--stealth status` = `authorized=true approve-mode=password verification-method=use-permanent-password allow-hide-cm=Y`。
+- 回环「能不能被连接」实测（`build\test-green-direct.ps1`，同一台机器两个变体互连）：绿色版没有服务 ⇒ 也没有服务侧配置可隔离（配置目录来自 Windows 的 Roaming Known Folder，改 `$env:APPDATA` 无效，两个变体共用同一个 id），所以走 **direct access**：`RustDesk2.toml [options]` 加 `direct-server='Y'`、`direct-access-port='21118'` → 服务端日志 `Direct server listening on: Some(Ok([::]:21118))` → 另一端 `--connect 127.0.0.1:21118 --password 123456` → 服务端出现 `direct access from [::ffff:127.0.0.1]:56649`、无头 CM `Got new connection`、`new video service: monitor0`、`new encoder: AOM(... width=2560, height=1600)`，说明**密码通过、不需要点接受**，会话已建立。
 
 坑：
 
 1. `generate.py` 要 python 的 `brotli`（CI 里加了 `pip install -r libs/portable/requirements.txt`）。
 2. packer 是 **workspace 成员**（`Cargo.toml:224`）⇒ 产物在仓库根 `target/release/rustdesk-portable-packer.exe`，不在 `libs/portable/target`。
-3. packer 解压后 `spawn` 完就退出（`main.rs execute()`），`--stealth status` 那行是孙进程写在继承的句柄上的 ⇒ 冒烟测试必须轮询输出文件，不能假定 `cmd /c` 返回时输出已落地。
-4. `libs/portable/data.bin` 和 `app_metadata.toml` 是构建产物（时间戳要烘进 exe），已加进 `libs/portable/.gitignore`，别提交。
-5. 单 exe 自己的图标仍是上游 `res/icon.ico`（`libs/portable/build.rs` 写死 `../../res/icon.ico`）；soft 的品牌中性化只做了 flutter 侧资源 ⇒ 连 exe 图标一起中性化得改 build.rs 的图标路径。hard 分支已把 exe 的版本信息烘成中性（`flutter/windows/runner/Runner.rc:93-98`：`ProductName=Remote`、`OriginalFilename=remote.exe`），soft 那份还是 `RustDesk`。
-6. `-e` 指的路径必须在 `-f` 目录里面（generate.py 会校验），改名要在 generate 之前做。
+3. packer 解压后 `spawn` 完就退出（`main.rs execute()`），`--stealth status` 那行是孙进程写在继承的句柄上的 ⇒ 冒烟测试必须轮询输出文件，不能假定 `cmd /c` 返回时输出已落地。反过来也别等它：`authorize` 会拉起 `--server`，那个孙进程一直持有 stdout 句柄，`Start-Process -Wait` / `cmd /c "... > file"` 的管道都会挂死。
+4. **别用 `cmd /c "exe args > file 2>&1"` 跑这个冒烟**：cmd 只在引号内没有重定向元字符时才剥掉最外层引号，带 `>` 时不剥 ⇒ 它把 `.` 当命令执行（CI 里报 `'.' is not recognized as an internal or external command`）。CI 与本机都改成 `Start-Process -FilePath <full path> -ArgumentList ... -RedirectStandardOutput/-RedirectStandardError`，完全不过 cmd 的引号层（PowerShell 里 `'"' + $x + '"'` 拼引号也踩过：多行字符串拼接时 `\r\n` 会钻进引号中间）。
+5. `libs/portable/data.bin` 和 `app_metadata.toml` 是构建产物（时间戳要烘进 exe），已加进 `libs/portable/.gitignore`，别提交。
+6. 单 exe 自己的图标仍是上游 `res/icon.ico`（`libs/portable/build.rs` 写死 `../../res/icon.ico`）；soft 的品牌中性化只做了 flutter 侧资源 ⇒ 连 exe 图标一起中性化得改 build.rs 的图标路径。hard 分支已把 exe 的版本信息烘成中性（`flutter/windows/runner/Runner.rc:93-98`：`ProductName=Remote`、`OriginalFilename=remote.exe`），soft 那份还是 `RustDesk`。
+7. `-e` 指的路径必须在 `-f` 目录里面（generate.py 会校验），改名要在 generate 之前做。
+8. 绿色版被连接的两条路都要自己确认：中继路线没有烘进服务器就回落公共 `rs-ny.rustdesk.com`（`--stealth status` 里 `pinned=true`，现场改要 `--stealth pin N`）；直连路线要 `direct-server='Y'`（上游 `--option` 要求「已安装 + root」，绿色版用不了 ⇒ 直接改 `RustDesk2.toml`）。
+9. 本机 shell 所在的窗口站不是完整交互桌面时，服务端会刷 `HDR DuplicateOutput1 failed: hr=0x80070005` + `Error of monitor0 service: Failed to copy screen to Windows buffer` —— 会话照样建立（有 `new video service` / `new encoder`），只是画面是黑的；这是跑测试的环境，不是隐密改造的问题。
+10. 两个变体同机互连会有 `Rejected unauthorized connection on ipc channel due to executable mismatch`（soft 的服务端 ↔ hard 的客户端，上游 v1.5.5 的本地 ipc 会校验对端 exe 路径）——只是本机 ipc 的噪音，不影响 tcp 会话。实际部署两端用同一个 exe 就不会出现。
 
 ## 7. 注意 / 遗留
 
@@ -361,7 +376,7 @@ stealth-hard-portable-windows-x86_64.exe --stealth status   → 同上，被控�
 4. 隐密 ≠ 改名：进程名/服务名/窗口标题仍来自 `get_app_name()`（`src/common.rs:1235`）。要中性化就用 custom client：exe 同级的 `custom.txt`（`load_custom_client` `src/common.rs:2518`、`read_custom_client` `:2616`）+ `src/naming.rs`；custom.txt 的 advanced settings 还能把 `stealth-mode`、`conn-type=incoming`、`disable-settings`、`disable-installation` 作为内置/硬 option 出厂写死（`libs/hbb_common/src/config.rs:2920/2929` 的 `is_incoming_only()`/`is_outgoing_only()`，安装时连托盘快捷方式都不写）。
 5. 隐私模式（全屏遮罩 `RustDeskPrivacyWindow`，`src/privacy_mode/win_topmost_window.rs`）默认关，本补丁不动它；隐密场景应保持关闭。
 6. 卸载/回滚：`--stealth off` 或 `--stealth reset`（清标记）+ 图标 `strip-assets.ps1 -Restore`；服务走上游 `--uninstall-service` / `--uninstall`。
-7. 首次授权前仍会出现安装页/主窗口（要把 ID 交给你）；已授权后双击 exe 只会「确保后台在跑」然后退出。安装包升级请用 `--silent-install`（隐密下不弹 Toast）。
+7. 首次授权前仍会出现安装页/主窗口（要把 ID 交给你）；已授权后双击 exe 只会「确保后台在跑」然后退出。安装包升级请用 `--silent-install`（隐密下不弹 Toast）。绿色单文件没有安装页：exe 同目录不会弹任何窗口，`--stealth authorize --password <pw>` 直接在控制台完成（便携分支，见 §6.4），ID 也从它的输出里读。
 8. 本 fork 是 AGPL-3.0，fork 内没有上游授权记录；闭源商用「隐密版」需要 RustDesk 官方商业授权。
 9. **Linux / macOS 上 `--stealth` 要用 `sudo`（已安装机器）**：`--stealth status|authorize|server|pin` 已加进上游的「root CLI 走用户主 ipc」名单（`src/core_main.rs:962 is_user_main_ipc_scope_cli_command()`），所以 `sudo rustdesk --stealth authorize` 读到/写的是当前登录用户的 `<app>` 主 ipc（`/tmp/<app>-<uid>/ipc`），不是 root 自己的 `/tmp/<app>-0/ipc`。不加 `sudo` 时它读写的是当前用户自己的配置，已安装机器上服务侧看不到 ⇒ `--stealth status` 会显示未授权。Windows 不需要 `sudo`，管理员 PowerShell 即可。
 10. 隐密代码里所有 ipc 调用（读授权标记、推 option、设固定密码、取 id）都走 `src/stealth.rs::ipc()`：在独立工作线程上跑（那些 `ipc::*` 包装各自 `#[tokio::main(flavor="current_thread")]`，在已有 runtime 的线程上直接调会 panic），并且把 Linux/macOS 的 `UserMainIpcScope`（thread-local，`src/ipc.rs:119-157`）带到工作线程上，失败只记日志不炸进程。
@@ -391,9 +406,12 @@ tasklist | findstr /i rustdesk   # 只应看到 <app>Service / rustdesk.exe --se
 
 - **CI 全绿**：`stealth`（run 48500307033）与 `stealth-hard`（run 48500323351）两条 run `completed/success`，非 skipped 的 job（bridge ×2 + windows + linux + macos×2 + android×3）全部 `success`，ios 在 `targets=all` 下 skipped。产物复核：`stealth-hard-1.5.5-windows-x86_64.zip`（15 顶层文件 / 91 文件 / 75.6 MB）里 `rustdesk.exe --stealth status` = `build=true active=true authorized=false`，`data/flutter_assets/assets/icon.svg` 85 B、`scam.png` 133 B（已空白）。
 - **本机 Windows 编译跑通**（§6.3）：`cargo build --locked --features flutter,stealth --lib --release` + `flutter build windows --release` ⇒ `build\out\stealth-soft-release-windows-x86_64`（15 / 91 / 73.9 MB，与 CI 包逐项对齐，差的 1.7 MB 是没编 `hwcodec`/`vram`），包内 `--stealth status` 输出 `build=true active=true authorized=false`、`id=217581503`、服务器未预置。
-- **仍未做**：`cargo test --lib`（本机只编不测）、iOS 腿（两次都在 macOS runner 队列被取消，见坑 22，`runs-on` 已改 `macos-latest` 待跑）、「安装 + `--stealth authorize` ⇒ 永不出窗口」的真机行为（本机不装服务，见 §7 前置条件）。
+- **仍未做**：`cargo test --lib`（本机只编不测）、iOS 腿（两次都在 macOS runner 队列被取消，见坑 22，`runs-on` 已改 `macos-latest` 待跑）、「**装服务** + `--stealth authorize` ⇒ 重启后免登录就能被连」的真机行为（本机不装服务，见 §7 前置条件；绿色版那条已验证，见上一条）。
 
 2026-12-10 晚更新（Windows 绿色单文件，见 §6.4）：
 
 - **工作流已加单文件产物**：windows 腿在原来的 zip `Pack`/`Upload` 之后多了 4 步 —— 装 `brotli` → 把载荷主 exe 改名成 `stealth-<variant>.exe` 后跑 `libs/portable/generate.py`（brotli-11 压成 `data.bin` 烘进 packer）→ `Smoke test the single file`（轮询孙进程写的 `--stealth status`）→ `Upload single file`。YAML 用 `python -c "yaml.safe_load(...)"` 解析过，步骤顺序确认（zip 先出，`rustdesk.exe` 名字保留在 zip 里）。**这个 workflow blob 还没跑过 CI**：要两分支各发一次 `targets=windows` 才复绿（windows 腿 ~35 计费分钟 + 打包 ~3 分钟）。
 - **本机两个变体的单文件都实测过**（release / 精简档 `flutter,stealth`）：soft `23 961 088 B`、hard `23 236 608 B`；`--stealth status` / `--get-id` / `--server` 都跑通，被控端进程分别是 `%LOCALAPPDATA%\stealth-soft\stealth-soft.exe`、`%LOCALAPPDATA%\stealth-hard\stealth-hard.exe`，`taskkill` 后无残留。hard 是在 worktree `E:\work\rustdesk-hard`（`git worktree add` + **`git submodule update --init --recursive`**（`libs/hbb_common` 是子模块，新 worktree 不 init 就报 `failed to read libs/hbb_common/Cargo.toml`）+ 从 soft 树拷 gitignored 的 bridge 生成文件）编的：cargo 6m54s、`dylib_virtual_display` 1m04s、`flutter build windows --release` 133s。
+- **修掉一个真 bug：绿色版 `authorize` 之前是空操作**。现象是「`--stealth authorize --password 123456` 跑完看不到后台进程」——旧 `authorize()` 一进来就 `if !is_installed() { return "Install first" }`，所以配置没写、进程没起。现在未安装态走便携分支（写密码 + 锁 option + 起 `--server`，见 §6.4）。soft 重编（cargo 4m20s）+ 重打单文件 ⇒ `23 960 576 B`。
+- **绿色版「能被连接」已验证**（`build\test-green-direct.ps1`，同机回环 + direct access）：`authorize` 后 `--server` 在跑（日志注册到 `rs-ny.rustdesk.com`，`Latency 202~221 ms`）、`Direct server listening on: Some(Ok([::]:21118))`，另一端 `--connect 127.0.0.1:21118 --password 123456` ⇒ `direct access from [::ffff:127.0.0.1]:56649` + 无头 CM `Got new connection` + `new video service: monitor0` + `new encoder: AOM(...)`。黑屏（`Failed to copy screen to Windows buffer`）是测试所在窗口站没有可复制的桌面，见坑 9。
+- **CI 两处踩坑已加固**（两个 `targets=windows` dispatch 各挂一处）：① hard 腿 step `Patch flutter` 报 `which: no flutter` + `No such file or directory` —— 真因是那块 windows-2022 镜像没有 `unzip`，`flutter-action` 解压 SDK 失败却仍报 success ⇒ 新增 `Ensure the runner can unzip the SDK archive`（缺就 `choco install unzip` + 把 `C:\ProgramData\chocolatey\bin` 写进 `$GITHUB_PATH`）和 `Check the flutter SDK is really installed`（`flutter --version`，失败点回到出事的地方）。② soft 腿 `Smoke test the single file` 报 `'.' is not recognized...` —— `cmd /c "..."` 的引号规则（坑 4）⇒ 改 `Start-Process -RedirectStandardOutput`。单文件本身在 CI 里已出包成功（soft 腿产物 23.8 MB）。
