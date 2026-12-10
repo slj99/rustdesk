@@ -220,6 +220,22 @@ inputs：
 16. **maven central 会限流**：三条 android 腿同时抢 `repo.maven.apache.org`，它会回 `429 Too Many Requests`（实测挂在 `javawriter-2.5.0.pom` / `asm-9.1.pom`，任务 `:gradle:compileGroovy`），而 gradle 默认只试一次 ⇒ `FAILURE: Build failed with an exception`。修法两层：往 `flutter/android/gradle.properties` 追加 `systemProp.org.gradle.internal.http.{connectionTimeout,readTimeout}=120000`、`org.gradle.internal.repository.max.{tentatives,retries}=5`、`initial.backoff=1000`；`Build apk` 步骤再套一层循环，但**只在日志命中网络特征串**（`429 Too Many Requests` / `Could not (GET|download|resolve)` / `Recv failure` / `Connection reset` / `timed out`）时重试，真编译错误第一次就报出来，不藏。
 17. **软版去品牌脚本漏了两个真文件**：清单里写的是 `flutter/assets/icon.png`，而树里根本没这个文件（真名 `icon.svg`），`repl`/`Replace-File` 对不存在的路径静默跳过 ⇒ 上一轮 soft 产物里 `data/flutter_assets/assets/icon.svg`(1177B) 和 `scam.png`(642KB) 还是原图。现在两个脚本都空 `flutter/assets/icon.svg` + `flutter/assets/scam.png` + `res/{logo,design,rustdesk-banner,scalable}.svg`（`stealth/assets/blank.svg` 是新占位图，字节与硬版那份一致），并在脚本末尾自查「这几个文件必须 ≤4KB」，否则 `exit 1`，不再让「静默跳过」混过去。本地自查：`bash stealth/strip-assets.sh` → `git status --porcelain -- flutter/assets res` 有改动 → `bash stealth/strip-assets.sh --restore` 后干净。
 18. 外观问题（不影响产物）：job 名里的 `${{ github.ref_name }}` 在 **skipped** 的 job 上不会被求值，所以「ios aarch64 (${ { github.ref_name }})」就是这么显示出来的；GitHub 的 `jobs.<id>.name` 只允许 github/needs/strategy/matrix/vars/inputs 这些 context，没有比 `github.ref_name` 更好的写法。
+19. ios 腿的 Rust 钉的是 `MAC_RUST_VERSION`（1.81）不是 `RUST_VERSION`（1.75）：它跑在 `macos-26` 上，链的是那台 runner 的 iOS SDK，1.75 比 SDK 老（macOS 两条腿换 1.81 就是这个原因）；上游 ios 腿干脆不钉 rustc（直接吃镜像自带的，比 1.75 新），1.81 是最接近上游实际行为的写法。`targets=all` 不跑 ios（iOS 没有被控能力，产物只是「能编能链 + 品牌已去」的证据），要验就单独 dispatch `targets=ios`。
+
+### 6.2 补丁包（不带 git 的历史，只有两枚 patch）
+
+分支上是「功能 commit + 一路 CI 修补」的增量历史；对外交付是**两枚** patch：0001 = 软版、0002 = 硬版（叠在 0001 上），基线都是上游 rustdesk master（当前 `3f009d1`，v1.5.5）。生成方式是把每个变体的树压成一枚合成 commit 再 `format-patch`：
+
+```bash
+base=3f009d166548db8110cd890c8582ee4dc919b9b4
+soft=$(git commit-tree "$(git rev-parse refs/heads/stealth^{tree})" -p $base -m "stealth: ...")
+hard=$(git commit-tree "$(git rev-parse refs/heads/stealth-hard^{tree})" -p $soft -m "stealth-hard: ...")
+git format-patch --binary -o ../patches "$base..$hard"
+git diff --binary --output=../patches/rustdesk-stealth.patch      $base refs/heads/stealth
+git diff --binary --output=../patches/rustdesk-stealth-hard.patch $base refs/heads/stealth-hard
+```
+
+复验（必须在干净基线上做，不能在分支工作树里）：`git worktree add --detach <tmp> $base`，进去 `git apply --binary --check` 再 `--apply` 两枚 patch，然后 `git add -A && git write-tree` 应当等于 `git rev-parse refs/heads/stealth-hard^{tree}`（= 打完全套等于硬版分支，一字不差）。当前实测：`--check`/`--apply` 全 ok、tree 一致 `True`。
 
 ## 7. 注意 / 遗留
 
