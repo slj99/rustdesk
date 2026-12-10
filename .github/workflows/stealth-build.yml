@@ -979,7 +979,12 @@ jobs:
     name: ios aarch64 (${{ github.ref_name }})
     if: ${{ inputs.targets == 'ios' }}
     needs: [bridge]
-    runs-on: macos-26
+    # Upstream's `build-rustdesk-ios` leg uses `macos-latest` (flutter-build.yml:872), and this job
+    # follows it. Two dispatches with `macos-26` here never got a runner: the job sat in `queued`
+    # for 15m02s and was cancelled with zero steps (runs 48509519412 / 48513891920), while the
+    # macos-26 / macos-26-intel macos legs in the same workflow did start. So the image label is
+    # the only suspect, and upstream's label is the safer one for the ios toolchain anyway.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
