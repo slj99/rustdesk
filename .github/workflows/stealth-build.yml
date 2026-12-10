@@ -148,6 +148,21 @@ jobs:
       # leg for no reason. Every `Install flutter` below is therefore attempt 1 (allowed to
       # fail) + attempt 2 (must succeed). rustup/cargo/pub already retry internally
       # (RUSTUP_MAX_RETRIES / CARGO_NET_RETRY), so only the SDK download needs this.
+      # Another way this leg dies without the action saying so: flutter-action unpacks the SDK
+      # archive with `unzip`, and some windows-2022 images come without it (Git for Windows
+      # dropped usr/bin/unzip.exe). The action then reports success, no SDK is installed, and
+      # the leg fails two steps later with `which: no flutter` +
+      # `error: packages/flutter/lib/src/material/dropdown_menu.dart: No such file or directory`.
+      - name: Ensure the runner can unzip the SDK archive
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            echo "::warning::no unzip on this runner, installing it with chocolatey"
+            choco install --no-progress -y unzip
+            echo 'C:\ProgramData\chocolatey\bin' >>"$GITHUB_PATH"
+          fi
+          unzip -v | head -1
       - name: Install flutter
         id: flutter-a
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
@@ -163,6 +178,11 @@ jobs:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
           architecture: x64
+      # The SDK can still be missing after both attempts, and then the patch step below says
+      # something unrelated. Fail where the problem is.
+      - name: Check the flutter SDK is really installed
+        shell: bash
+        run: flutter --version
 
       - name: Patch flutter
         shell: bash
@@ -327,17 +347,25 @@ jobs:
       - name: Smoke test the single file
         # The packer extracts, spawns the extracted exe and exits (src/main.rs execute()), so the
         # status line is written by a grandchild on the inherited handle: wait for the marker rather
-        # than assuming the handle is drained by the time cmd /c returns.
+        # than assuming the handle is drained by the time the launcher returns.
+        # Do not route this through `cmd /c "..."`: cmd only strips the outer quotes when no
+        # redirection metacharacter sits inside, and then it tries to run `.` as a command
+        # (`'.' is not recognized as an internal or external command`). Start-Process with explicit
+        # redirect files has no quoting layer at all.
         timeout-minutes: 5
         run: |
-          $exe = "./stealth-${{ env.VARIANT }}-portable-windows-x86_64.exe"
-          cmd /c "$exe --stealth status > portable-status.txt 2>&1"
+          $exe = ".\stealth-${{ env.VARIANT }}-portable-windows-x86_64.exe"
+          if (-not (Test-Path $exe)) { throw "no single file at $exe" }
+          $full = (Resolve-Path $exe).Path
+          Start-Process -FilePath $full -ArgumentList '--stealth', 'status' -WorkingDirectory (Split-Path $full) `
+            -WindowStyle Hidden -RedirectStandardOutput portable-status.txt -RedirectStandardError portable-status-err.txt
           $ok = $false
-          for ($i = 0; $i -lt 60; $i++) {
-            if ((Test-Path portable-status.txt) -and ((Get-Content portable-status.txt -Raw) -match 'stealth: build=')) { $ok = $true; break }
+          for ($i = 0; $i -lt 120; $i++) {
+            $txt = (Get-Content portable-status.txt, portable-status-err.txt -Raw -ErrorAction SilentlyContinue) -join ''
+            if ($txt -match 'stealth: build=') { $ok = $true; break }
             Start-Sleep -Milliseconds 500
           }
-          Get-Content portable-status.txt -ErrorAction SilentlyContinue
+          Get-Content portable-status.txt, portable-status-err.txt -ErrorAction SilentlyContinue
           if (-not $ok) { throw "the portable exe produced no --stealth status output" }
           Get-Process -Name "stealth-${{ env.VARIANT }}" -ErrorAction SilentlyContinue |
             ForEach-Object { Stop-Process -Id $_.Id -Force }

@@ -649,15 +649,36 @@ fn password_arg(args: &[String]) -> String {
 /// Must run elevated on an installed machine. On Windows `install_service()` at
 /// the end does not return (it exits the process), so everything is written
 /// before it.
+///
+/// The single-file (portable) build is never "installed", and there is no service
+/// to talk to or to install -- so on that build the very same lockdown goes straight
+/// into this user's config and the user's own `--server` process is started.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn authorize(args: &[String]) -> String {
+    let password = password_arg(args);
     if !crate::platform::is_installed() {
-        return "Install first (`--install` / `--silent-install`), then authorize.".to_owned();
+        if password.is_empty() && !Config::has_permanent_password() {
+            return "Usage: --stealth authorize --password <permanent password>".to_owned();
+        }
+        if !password.is_empty() && !Config::set_permanent_password(&password) {
+            return "Failed to write the permanent password into the user config.".to_owned();
+        }
+        apply_lockdown();
+        // The freshly written options must be seen by a starting server, so this
+        // comes last. On this build `ensure_background()` launches `--server`
+        // because there is no boot service to fall back to.
+        ensure_background();
+        return format!(
+            "Stealth authorized (portable build, no boot service): approve-mode=password, \
+             permanent password required, tray and windows disabled. `--server` is running now; \
+             to keep it running after a reboot add a logon task: schtasks /Create /F /TN stealth \
+             /SC ONLOGON /TR \"<this exe> --server\". id={}",
+            Config::get_id()
+        );
     }
     if !crate::platform::is_root() {
         return "Administrative privileges required.".to_owned();
     }
-    let password = password_arg(args);
     if password.is_empty() && !Config::has_permanent_password() {
         return "Usage: --stealth authorize --password <permanent password>".to_owned();
     }
