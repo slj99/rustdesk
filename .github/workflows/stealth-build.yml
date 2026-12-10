@@ -172,6 +172,9 @@ jobs:
       - name: Get Flutter packages (lockfile enforced)
         working-directory: flutter
         # pub.dev throttles the same way maven central does, so retry like the other legs.
+        # and the retry loop is bash, so the step has to say so: the windows job's default
+        # shell is pwsh, which answers `for attempt in 1 2 3; do` with a ParserError.
+        shell: bash
         run: |
           for attempt in 1 2 3; do
             if flutter pub get --enforce-lockfile; then exit 0; fi
@@ -702,9 +705,11 @@ jobs:
           # triple: for 32-bit arm the NDK calls it `arm-linux-androideabi` while the Rust target
           # is `armv7-linux-androideabi`. Upstream's flutter-build.yml hardcodes both names, which
           # is why this column exists.
-          - { arch: arm64-v8a, target: aarch64-linux-android, ndklib: aarch64-linux-android, lib: flutter/ndk_arm64.sh, platform: android-arm64 }
-          - { arch: armeabi-v7a, target: armv7-linux-androideabi, ndklib: arm-linux-androideabi, lib: flutter/ndk_arm.sh, platform: android-arm }
-          - { arch: x86_64, target: x86_64-linux-android, ndklib: x86_64-linux-android, lib: flutter/ndk_x64.sh, platform: android-x64 }
+          # `lead` = seconds this ABI waits before the apk stage, so the three legs do not
+          # ask maven central for the same .pom files at the same instant (see below).
+          - { arch: arm64-v8a, target: aarch64-linux-android, ndklib: aarch64-linux-android, lib: flutter/ndk_arm64.sh, platform: android-arm64, lead: 0 }
+          - { arch: armeabi-v7a, target: armv7-linux-androideabi, ndklib: arm-linux-androideabi, lib: flutter/ndk_arm.sh, platform: android-arm, lead: 600 }
+          - { arch: x86_64, target: x86_64-linux-android, ndklib: x86_64-linux-android, lib: flutter/ndk_x64.sh, platform: android-x64, lead: 1200 }
     runs-on: ubuntu-24.04
     steps:
       - name: Free disk space
@@ -901,6 +906,26 @@ jobs:
           done
           exit 1
 
+      - name: Stagger the gradle burst
+        # All three legs finish their cargo stage at nearly the same time, so they used to start
+        # gradle together and repo.maven.apache.org throttled them (`429 Too Many Requests` on
+        # javawriter-2.5.0.pom / asm-9.1.pom, task :gradle:compileGroovy). Offset the starts and
+        # let the later legs read the dependency cache the first one saved.
+        run: sleep ${{ matrix.job.lead }}
+
+      - name: Restore gradle dependency cache
+        # The same action pin the repo's own vcpkg cache actions use. modules-2 is where the
+        # throttled .pom/.jar downloads live; wrapper/dists is the gradle distribution itself.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ hashFiles('flutter/android/gradle/wrapper/gradle-wrapper.properties', 'flutter/android/settings.gradle', 'flutter/android/build.gradle', 'flutter/android/app/build.gradle', 'flutter/pubspec.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.job.arch }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+            gradle-Linux-
+
       - name: Build apk
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
@@ -911,22 +936,34 @@ jobs:
         # 429 window, so retry here too -- but only on network-shaped failures, so a real compile
         # error still reports on the first attempt.
         run: |
+          # A throttle window at maven central measured over ~10 minutes, so 3 attempts with a
+          # 90 s wait were not enough. Grow the wait linearly (2/4/6/8 min) and keep bailing out
+          # immediately on a non-network failure.
           ok=
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5; do
             if flutter build apk --release --target-platform ${{ matrix.job.platform }} --split-per-abi \
                  >"apk-attempt-$attempt.log" 2>&1; then
               ok=1; cat "apk-attempt-$attempt.log"; break
             fi
             cat "apk-attempt-$attempt.log"
             if grep -qE '429 Too Many Requests|Could not resolve|Could not GET|Could not download|Recv failure|Connection reset|timed out|Too Many Requests' "apk-attempt-$attempt.log"; then
-              echo "::warning::dependency download failed, retrying the apk build (attempt $attempt/3)"
-              sleep 90
+              echo "::warning::dependency download failed, retrying the apk build (attempt $attempt/5)"
+              sleep $((attempt * 120))
             else
               echo "::error::apk build failed for a non-network reason, not retrying"
               break
             fi
           done
           test -n "$ok"
+
+      - name: Save gradle dependency cache
+        if: ${{ always() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ hashFiles('flutter/android/gradle/wrapper/gradle-wrapper.properties', 'flutter/android/settings.gradle', 'flutter/android/build.gradle', 'flutter/android/app/build.gradle', 'flutter/pubspec.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.job.arch }}
 
       - name: Upload apk
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
