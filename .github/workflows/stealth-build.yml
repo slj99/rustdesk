@@ -966,13 +966,19 @@ jobs:
         continue-on-error: true
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
-          toolchain: ${{ env.RUST_VERSION }}
+          # Same reason the macos legs use MAC_RUST_VERSION: rustc 1.75 predates this runner's
+          # SDK. Upstream's ios leg does not pin at all (it takes the image's rustc, which is
+          # newer than 1.75), so 1.81 is the closest thing to what upstream actually builds with.
+          toolchain: ${{ env.MAC_RUST_VERSION }}
           targets: aarch64-apple-ios
       - name: Install Rust toolchain (retry)
         if: ${{ steps.retry10-install-rust-toolchain.outcome == 'failure' }}
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
-          toolchain: ${{ env.RUST_VERSION }}
+          # Same reason the macos legs use MAC_RUST_VERSION: rustc 1.75 predates this runner's
+          # SDK. Upstream's ios leg does not pin at all (it takes the image's rustc, which is
+          # newer than 1.75), so 1.81 is the closest thing to what upstream actually builds with.
+          toolchain: ${{ env.MAC_RUST_VERSION }}
           targets: aarch64-apple-ios
 
       - name: Setup vcpkg
