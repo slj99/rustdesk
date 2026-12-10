@@ -162,7 +162,9 @@ jobs:
             choco install --no-progress -y unzip
             echo 'C:\ProgramData\chocolatey\bin' >>"$GITHUB_PATH"
           fi
-          unzip -v | head -1
+          # `| head -1` under `bash -e -o pipefail` dies with 141 (SIGPIPE) when unzip writes
+          # more than head consumes, so keep the pipeline's exit status out of the step's.
+          unzip -v 2>/dev/null | head -1 || true
       - name: Install flutter
         id: flutter-a
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
@@ -171,15 +173,24 @@ jobs:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
           architecture: x64
+      # The action can also report success without installing anything: the observed windows
+      # failure is its own unpack step (`mv: cannot stat 'D:\a\_temp/_unzip_temp/flutter': No such
+      # file or directory`) after a truncated download, and then the leg dies two steps later with
+      # `which: no flutter`. Probe the SDK here so the retry below is triggered by that too.
+      - name: Probe the flutter SDK after installing it
+        id: flutter-probe
+        continue-on-error: true
+        shell: bash
+        run: flutter --version
       - name: Install flutter (retry)
-        if: ${{ steps.flutter-a.outcome == 'failure' }}
+        if: ${{ steps.flutter-a.outcome == 'failure' || steps.flutter-probe.outcome == 'failure' }}
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
           architecture: x64
-      # The SDK can still be missing after both attempts, and then the patch step below says
-      # something unrelated. Fail where the problem is.
+      # Still missing after both attempts? Fail here, not in the patch step below, which says
+      # something unrelated (`dropdown_menu.dart: No such file or directory`).
       - name: Check the flutter SDK is really installed
         shell: bash
         run: flutter --version
