@@ -353,7 +353,7 @@ stealth-hard-portable-windows-x86_64.exe --stealth status   → 同上，被控�
   ```
 
   落盘复核（`%APPDATA%\RustDesk\config\`）：`RustDesk2.toml [options]` 里 `stealth-mode='Y'`、`stealth-authorized='Y'`、`approve-mode='password'`、`verification-method='use-permanent-password'`、`allow-hide-cm='Y'`、`hide-tray='Y'`、`enable-check-update='N'`、`allow-auto-update='N'`；`RustDesk.toml` 里 `password` 已写。之后 `--stealth status` = `authorized=true approve-mode=password verification-method=use-permanent-password allow-hide-cm=Y`。
-- 回环「能不能被连接」实测（`build\test-green-direct.ps1`，同一台机器两个变体互连）：绿色版没有服务 ⇒ 也没有服务侧配置可隔离（配置目录来自 Windows 的 Roaming Known Folder，改 `$env:APPDATA` 无效，两个变体共用同一个 id），所以走 **direct access**：`RustDesk2.toml [options]` 加 `direct-server='Y'`、`direct-access-port='21118'` → 服务端日志 `Direct server listening on: Some(Ok([::]:21118))` → 另一端 `--connect 127.0.0.1:21118 --password 123456` → 服务端出现 `direct access from [::ffff:127.0.0.1]:56649`、无头 CM `Got new connection`、`new video service: monitor0`、`new encoder: AOM(... width=2560, height=1600)`，说明**密码通过、不需要点接受**，会话已建立。
+- 回环「能不能被连接」实测（`stealth\test-green-direct.ps1`，同一台机器两个变体互连；脚本已随补丁入库，纯 ASCII、PS 5.1 直接跑）：绿色版没有服务 ⇒ 也没有服务侧配置可隔离（配置目录来自 Windows 的 Roaming Known Folder，改 `$env:APPDATA` 无效，两个变体共用同一个 id），所以走 **direct access**：`RustDesk2.toml [options]` 加 `direct-server='Y'`、`direct-access-port='21118'` → 服务端日志 `Direct server listening on: Some(Ok([::]:21118))` → 另一端先 `--stealth allow-client`（隐密版默认禁出站，`--connect` 会被自己的策略挡住）再 `--connect 127.0.0.1:21118 --password 123456` → 服务端出现 `direct access from [::ffff:127.0.0.1]:56649`、无头 CM `Got new connection`、`new video service: monitor0`、`new encoder: AOM(... width=2560, height=1600)`，说明**密码通过、不需要点接受**，会话已建立。
 
 坑：
 
@@ -391,12 +391,23 @@ tasklist | findstr /i rustdesk   # 只应看到 <app>Service / rustdesk.exe --se
 
 期望：服务 + `--server` + 无头 `--cm` 三类进程，没有任何窗口、托盘、任务栏项；Startup 文件夹里没有 `<app> Tray.lnk`。
 
+绿色单文件（没有服务、进程名跟着载荷 exe 改名、配置仍在 `%APPDATA%\RustDesk`）：
+
+```
+stealth-<变体>-portable-windows-x86_64.exe --stealth status   # build=true active=true authorized=true approve-mode=password ...
+stealth-<变体>-portable-windows-x86_64.exe --get-id
+tasklist | findstr /i stealth-                                # 只应看到 stealth-<变体>.exe --server 与 stealth-<变体>.exe --cm
+dir "%LOCALAPPDATA%\stealth-<变体>"                           # 首启动解压出来的载荷
+```
+
+期望：只有 `--server` + 无头 `--cm` 两类进程（没有 `<app>Service`），同样没有窗口/托盘/任务栏项。绿色版不会开机自启 ⇒ 按 §6.4 那条 `schtasks /SC ONLOGON` 建登录任务。整套回环检查（含密码连接、direct access）跑 `stealth\test-green-direct.ps1`。
+
 ## 9. 本补丁的验证状态（诚实记录）
 
 - 已做：
   - 所有改动的 `.rs` 通过 `rustfmt --edition 2021 --config skip_children=true` 解析；其中 `src/stealth.rs` 本身 `--check` 干净，其余文件的 rustfmt 差异都在未改动的旧代码里（不做无关格式化）。
   - 逐个核对用到的上游符号（本仓库 v1.5.5 实际签名）：`ipc::{get_options,set_options,set_option,set_permanent_password,get_id}`（前两个是 `#[tokio::main]` 同步包装，不能在 async 里调）、`Config::{get_option,set_option,has_permanent_password}`、`base::config::keys::OPTION_*`（注意 key 常量在 `libs/base/src/config/keys.rs`，命名是 `OPTION_*`；`allow-hide-cm`/`stop-service` 在主 crate 里是字面量）、`platform::{is_installed,is_root,install_service`(→bool)`,`is_self_service_running`(仅 windows)`、`common::{check_process,run_me}`、`ui_cm_interface::{start_ipc,ConnectionManager{ui_handler},InvokeUiCM}`（8 个方法全部实现）、`ipc::start_pa`、`InvokeUiCM` 的 `Clone+Send`；Dart `bind.mainGetBuildinOption`、Kotlin `FFI.getBuildinOption`、`CLI --option/--password/--set-id/--get-id/--silent-install` 用法也核对过。
-  - `stealth_active()`/`switch_on()` 单测；4 个 `.ps1` 用 PowerShell AST 解析器过、2 个 `.sh` 过 `bash -n`。
+  - `stealth_active()`/`switch_on()` 等 6 个单测（`src/stealth.rs::tests`，本机 `cargo test --lib --release --features flutter,stealth stealth` = `6 passed; 0 failed`）；4 个 `.ps1` 用 PowerShell AST 解析器过、2 个 `.sh` 过 `bash -n`。
   - 补丁本身：在基线 commit（master `3f009d1`）的干净 worktree 上 `git apply --binary --check` 与 `git am` 都通过。
 - 未做：本机没有 vcpkg / cmake / nasm / perl / flutter SDK（`openssl` 用 `vendored`，需要 perl+nasm），**没有跑过完整 `cargo build`/`cargo test --lib`/`flutter build`**。请在有工具链的机器上跑：
   `cargo build --release --lib --features flutter,stealth`（Windows 另加 `hwcodec`）、`cargo test --lib --features flutter,stealth`、`flutter build windows/apk`，按报错微调。
@@ -406,7 +417,7 @@ tasklist | findstr /i rustdesk   # 只应看到 <app>Service / rustdesk.exe --se
 
 - **CI 全绿**：`stealth`（run 48500307033）与 `stealth-hard`（run 48500323351）两条 run `completed/success`，非 skipped 的 job（bridge ×2 + windows + linux + macos×2 + android×3）全部 `success`，ios 在 `targets=all` 下 skipped。产物复核：`stealth-hard-1.5.5-windows-x86_64.zip`（15 顶层文件 / 91 文件 / 75.6 MB）里 `rustdesk.exe --stealth status` = `build=true active=true authorized=false`，`data/flutter_assets/assets/icon.svg` 85 B、`scam.png` 133 B（已空白）。
 - **本机 Windows 编译跑通**（§6.3）：`cargo build --locked --features flutter,stealth --lib --release` + `flutter build windows --release` ⇒ `build\out\stealth-soft-release-windows-x86_64`（15 / 91 / 73.9 MB，与 CI 包逐项对齐，差的 1.7 MB 是没编 `hwcodec`/`vram`），包内 `--stealth status` 输出 `build=true active=true authorized=false`、`id=217581503`、服务器未预置。
-- **仍未做**：`cargo test --lib`（本机只编不测）、iOS 腿（两次都在 macOS runner 队列被取消，见坑 22，`runs-on` 已改 `macos-latest` 待跑）、「**装服务** + `--stealth authorize` ⇒ 重启后免登录就能被连」的真机行为（本机不装服务，见 §7 前置条件；绿色版那条已验证，见上一条）。
+- **仍未做**：iOS 腿（两次都在 macOS runner 队列被取消，见坑 22，`runs-on` 已改 `macos-latest` 待跑）、「**装服务** + `--stealth authorize` ⇒ 重启后免登录就能被连」的真机行为（本机不装服务，见 §7 前置条件；绿色版那条已验证，见上一条）。
 
 - **CI 已复绿（含单文件产物）**：`stealth`（run 48554353752，sha `f043c5d`）与 `stealth-hard`（run 48552519150，sha `97ea88c`）都是 `completed/success`，非 skipped 的 job（bridge ×2 + windows）全 `success`，windows 腿 28 步全绿（含 `Pack single-file portable` / `Smoke test the single file` / `Upload single file`）。产物：zip `stealth-<变体>-windows-x86_64`（33.5 MB 级）+ 单文件 `stealth-<变体>-portable-windows-x86_64`（soft 24 585 774 B artifact / 解出 exe `24 964 608 B`，hard 23 869 181 B / `24 248 832 B`）——比本机包大 1 MB 是因为 CI 编了 `--hwcodec --vram`。
 - **CI 的单文件也复核过**：下载 soft 那个跑 `--stealth status` ⇒ `build=true active=true authorized=true approve-mode=password verification-method=use-permanent-password allow-hide-cm=Y`；解出来的 `librustdesk.dll` 41 677 312 B 里有 `portable build, no boot service` 这条新 `authorize` 的文案，也有 `hwcodec`。
@@ -416,5 +427,6 @@ tasklist | findstr /i rustdesk   # 只应看到 <app>Service / rustdesk.exe --se
 - **工作流已加单文件产物**：windows 腿在原来的 zip `Pack`/`Upload` 之后多了 4 步 —— 装 `brotli` → 把载荷主 exe 改名成 `stealth-<variant>.exe` 后跑 `libs/portable/generate.py`（brotli-11 压成 `data.bin` 烘进 packer）→ `Smoke test the single file`（轮询孙进程写的 `--stealth status`）→ `Upload single file`。YAML 用 `python -c "yaml.safe_load(...)"` 解析过，步骤顺序确认（zip 先出，`rustdesk.exe` 名字保留在 zip 里）。
 - **本机两个变体的单文件都实测过**（release / 精简档 `flutter,stealth`）：soft `23 961 088 B` → 修 `authorize` 后重编重打 `23 960 576 B`、hard `23 236 608 B` → 重编重打 `23 232 512 B`；`--stealth status` / `--get-id` / `--server` 都跑通，被控端进程分别是 `%LOCALAPPDATA%\stealth-soft\stealth-soft.exe`、`%LOCALAPPDATA%\stealth-hard\stealth-hard.exe`，`taskkill` 后无残留。hard 是在 worktree `E:\work\rustdesk-hard`（`git worktree add` + **`git submodule update --init --recursive`**（`libs/hbb_common` 是子模块，新 worktree 不 init 就报 `failed to read libs/hbb_common/Cargo.toml`）+ 从 soft 树拷 gitignored 的 bridge 生成文件）编的：cargo 6m54s（改动后重编 5m13s）、`dylib_virtual_display` 1m04s、`flutter build windows --release` 133s。
 - **修掉一个真 bug：绿色版 `authorize` 之前是空操作**。现象是「`--stealth authorize --password 123456` 跑完看不到后台进程」——旧 `authorize()` 一进来就 `if !is_installed() { return "Install first" }`，所以配置没写、进程没起。现在未安装态走便携分支（写密码 + 锁 option + 起 `--server`，见 §6.4）。soft 重编（cargo 4m20s）+ 重打单文件 ⇒ `23 960 576 B`。
-- **绿色版「能被连接」已验证**（`build\test-green-direct.ps1`，同机回环 + direct access）：`authorize` 后 `--server` 在跑（日志注册到 `rs-ny.rustdesk.com`，`Latency 202~221 ms`）、`Direct server listening on: Some(Ok([::]:21118))`，另一端 `--connect 127.0.0.1:21118 --password 123456` ⇒ `direct access from [::ffff:127.0.0.1]:56649` + 无头 CM `Got new connection` + `new video service: monitor0` + `new encoder: AOM(...)`。黑屏（`Failed to copy screen to Windows buffer`）是测试所在窗口站没有可复制的桌面，见坑 9。
+- **绿色版「能被连接」已验证**（`stealth\test-green-direct.ps1`，同机回环 + direct access，soft↔hard 两个方向各跑一遍，都 exit 0）：`authorize` 后 `--server` 在跑（日志注册到 `rs-ny.rustdesk.com`，`Latency 202~228 ms`）、`Direct server listening on: Some(Ok([::]:21118))`，另一端 `--stealth allow-client` 后 `--connect 127.0.0.1:21118 --password 123456` ⇒ `direct access from [::ffff:127.0.0.1]:56649` + 无头 CM `Got new connection` + `new video service: monitor0` + `new encoder: AOM(...)`。黑屏（`Failed to copy screen to Windows buffer`）是测试所在窗口站没有可复制的桌面，见坑 9。
 - **CI 三处踩坑已加固**（两个 `targets=windows` dispatch 各挂一处，另一次挂在加固本身引入的坑上）：① hard 腿 step `Patch flutter` 报 `which: no flutter` + `No such file or directory`，而上面 `Install flutter` 显示 success —— flutter-action 下载截断后自己解压失败（`mv: cannot stat 'D:\a\_temp/_unzip_temp/flutter': No such file or directory`）却不报红，SDK 根本没装 ⇒ 加 `Ensure the runner can unzip the SDK archive`、`Probe the flutter SDK after installing it`（让 retry 也能被触发）、`Check the flutter SDK is really installed`（`flutter --version`，失败点回到出事的地方）。② 新加的 `unzip -v | head -1` 在 `bash -e -o pipefail` 下被 SIGPIPE 打死（`exit 141`）⇒ `| head -1 || true`。③ soft 腿 `Smoke test the single file` 报 `'.' is not recognized...` —— `cmd /c "..."` 的引号规则（坑 4）⇒ 改 `Start-Process -RedirectStandardOutput`。单文件本身在 CI 里已出包成功（soft 腿产物 23.8 MB）。
+- **单测本机跑过**：`cargo test --lib --release --features flutter,stealth stealth` ⇒ `test result: ok. 6 passed; 0 failed`（release 档复用构建缓存，编 test 二进制 12m13s）。这一步顺带查出测试模块自己编译不过：`src/stealth.rs::tests` 用了桌面侧的 `ipc()` 却没 import（`error[E0425]` 两处）——之前从没跑过 `cargo test --lib`，所以这个错误一直藏着，现已修掉。

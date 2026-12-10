@@ -713,9 +713,9 @@ fn authorize(args: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{patch_for, stealth_active, switch_on};
-    // Only these two are desktop-only functions.
+    // Only these three are desktop-only functions.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    use super::{merge_options, password_arg};
+    use super::{ipc, merge_options, password_arg};
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     use std::collections::HashMap;
 
