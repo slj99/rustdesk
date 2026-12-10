@@ -97,7 +97,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: stealth-build-${{ github.ref }}
+  # Keep the branch name in the middle-ish, and end with a constant: GitHub matches concurrency
+  # group names by prefix, so `stealth-build-<ref>` made a dispatch on `stealth` cancel the run of
+  # `stealth-hard` (and vice versa) -- the shorter name is a prefix of the longer one.
+  group: stealth-build-${{ github.ref }}-legs
   cancel-in-progress: true
 
 jobs:
