@@ -1,0 +1,840 @@
+# Stealth ("隐密") build: produce a testable artifact for every platform, for BOTH stealth
+# branches, from ONE file.
+#
+#   branch `stealth`       -> soft variant: brand assets blanked at build time, sciter UI kept
+#   branch `stealth-hard`  -> hard variant: brand assets already blank in-tree, UI/tray/whiteboard
+#                             source physically deleted
+#
+# The variant is taken from the branch the workflow is dispatched on (`VARIANT` below), so the
+# file is identical on both branches.
+#
+# Unlike `.github/workflows/flutter-build.yml` this workflow only cares about artifacts you can
+# install and test; it therefore skips upstream's signing/notarisation/update-metadata/appimage/
+# rpm/arch legs, and deliberately reuses upstream's build entry points (`build.py`,
+# `flutter/ndk_*.sh`, `flutter/ios_arm64.sh`, `.github/workflows/bridge.yml`) instead of
+# re-implementing them, so a fix upstream makes to those scripts lands here for free.
+#
+# The one knob those entry points needed is `RUSTDESK_CARGO_EXTRA_FEATURES` (see `build.py`
+# `get_features()` and the ndk/ios scripts): it appends cargo features no build.py flag knows
+# about, i.e. `stealth`. Set once in `env:` below.
+#
+# What you get per run (Actions -> Stealth Build -> Run workflow):
+#   windows x86_64   zip of the runnable folder  -> rustdesk.exe --silent-install, --stealth authorize
+#   linux  x86_64    .deb (+ the raw flutter bundle as a tar.gz)
+#   macos  x86_64 / aarch64   unsigned .dmg
+#   android arm64 / armv7 / x86_64   debug-signed .apk (installs without your own keystore)
+#   ios  aarch64     unsigned .ipa (link check only: iOS cannot host a session)
+#
+# Relay injection: fill the `stealth-server/-key/-api/-relay` inputs and the built binaries have
+# that relay compiled in (`RUSTDESK_STEALTH_*` -> `stealth::BAKED_*`), so nobody has to type a
+# server into a UI. Empty input = not baked, same as before.
+#
+name: Stealth Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Which platforms to build (ios is opt-in: an iOS host cannot serve a session)"
+        required: true
+        default: "all"
+        type: choice
+        options: [all, windows, linux, macos, android, ios]
+      stealth-server:
+        description: "Baked rendezvous/signal server id or host (RUSTDESK_STEALTH_SERVER). Empty = not baked."
+        required: false
+        default: ""
+        type: string
+      stealth-key:
+        description: "Public key of that server (RUSTDESK_STEALTH_KEY)."
+        required: false
+        default: ""
+        type: string
+      stealth-api:
+        description: "API server url (RUSTDESK_STEALTH_API), e.g. https://rs.example.com:21178."
+        required: false
+        default: ""
+        type: string
+      stealth-relay:
+        description: "Relay server (RUSTDESK_STEALTH_RELAY). Empty = reuse the rendezvous host."
+        required: false
+        default: ""
+        type: string
+      strip-brand:
+        description: "Soft variant only: blank every brand image before building (hard variant already ships blank assets, so this does nothing there)."
+        required: false
+        default: true
+        type: boolean
+
+# Keep in sync with `version` in Cargo.toml (artifact names).
+env:
+  VERSION: "1.5.5"
+  # soft = branch `stealth`, hard = branch `stealth-hard`
+  VARIANT: ${{ github.ref_name == 'stealth-hard' && 'hard' || 'soft' }}
+  # Same pins as .github/workflows/flutter-build.yml, so the bridge files and the vcpkg baseline
+  # stay compatible with the toolchain upstream itself uses.
+  RUST_VERSION: "1.75"
+  MAC_RUST_VERSION: "1.81"
+  FLUTTER_VERSION: "3.24.5"
+  NDK_VERSION: "r28c"
+  CARGO_NDK_VERSION: "3.1.2"
+  LLVM_VERSION: "15.0.6"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  FLUTTER_PATCH: ".github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+  # The stealth feature is cargo-level; no build.py flag exists for it, hence this.
+  RUSTDESK_CARGO_EXTRA_FEATURES: "stealth"
+  # Compile-time relay pin (src/stealth.rs BAKED_*). Empty string => nothing baked.
+  RUSTDESK_STEALTH_SERVER: ${{ inputs.stealth-server }}
+  RUSTDESK_STEALTH_KEY: ${{ inputs.stealth-key }}
+  RUSTDESK_STEALTH_API: ${{ inputs.stealth-api }}
+  RUSTDESK_STEALTH_RELAY: ${{ inputs.stealth-relay }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stealth-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The Flutter<->Rust bridge files are .gitignored, so every build leg needs them restored.
+  # Reusing upstream's leg verbatim also keeps the Flutter/codegen versions exactly aligned.
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
+  windows:
+    name: windows x86_64 (${{ github.ref_name }})
+    if: ${{ inputs.targets == 'all' || inputs.targets == 'windows' }}
+    needs: [bridge]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      # libclang for bindgen (scrap/hwcodec).
+      - name: Install LLVM
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Patch flutter
+        shell: bash
+        run: |
+          if [[ "3.24.5" == "${{ env.FLUTTER_VERSION }}" ]]; then
+            FLUTTER_ROOT="$(dirname "$(dirname "$(which flutter)")")"
+            cp "${{ github.workspace }}/$FLUTTER_PATCH" "$FLUTTER_ROOT"
+            cd "$FLUTTER_ROOT"
+            git apply --ignore-whitespace "$(basename "$FLUTTER_PATCH")"
+          fi
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Restore vcpkg binary cache
+        # vcpkg ports (opus/libvpx/aom/ffmpeg/sodium...) cost 15-25 min per leg when built from
+        # source. Upstream's own composite actions keep a binary cache, so the second and later
+        # runs of this workflow just download prebuilt port archives.
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: x86_64-pc-windows-msvc
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        # bash, not the windows default pwsh: `$VCPKG_ROOT/vcpkg ...` is a *nix path
+        # expression pwsh parses as "'$VCPKG_ROOT' / <nothing>" -> ParserError. Upstream's
+        # windows legs all pin `shell: bash` for this reason, and the log-dump on failure is
+        # theirs too (vcpkg otherwise only says "see build logs" and hides the real error).
+        shell: bash
+        run: |
+          if ! $VCPKG_ROOT/vcpkg \
+            install \
+            --triplet x64-windows-static \
+            --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+
+      - name: Save vcpkg binary cache
+        # always(): a leg that failed later still built ports worth caching for the next run.
+        if: ${{ always() }}
+        uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: x86_64-pc-windows-msvc
+
+      - name: Blank brand assets (soft only)
+        if: ${{ inputs.strip-brand && env.VARIANT == 'soft' }}
+        shell: bash
+        run: bash stealth/strip-assets.sh
+
+      - name: Build rustdesk
+        # build.py = upstream's entry point: it builds libs/virtual_display/dylib, then
+        # `cargo build --locked --features <get_features()> --lib --release`, then
+        # `flutter build windows --release`, then copies dylib_virtual_display.dll next to the exe.
+        # `--print-features` is what it would compile, so the log states the feature set up front
+        # (and shows that `stealth` really is in it -- it comes from RUSTDESK_CARGO_EXTRA_FEATURES).
+        run: |
+          $FEATURES = python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features
+          echo "cargo features: $FEATURES"
+          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          if (-not (Test-Path ./flutter/build/windows/x64/runner/Release/rustdesk.exe)) { throw "no windows build output" }
+          Move-Item ./flutter/build/windows/x64/runner/Release ./rustdesk
+
+      - name: Smoke test the CLI the deploy scripts use
+        # The flutter runner exits on its own once core_main() has handled a CLI command
+        # (flutter/windows/runner/main.cpp), so this must not hang. Redirect instead of piping:
+        # the runner is a GUI-subsystem exe, and a redirected stdout is a valid handle whether or
+        # not it managed to attach the parent console (same way res/msi/preprocess.py reads
+        # `--version` out of the built exe).
+        timeout-minutes: 3
+        run: |
+          cmd /c "rustdesk\rustdesk.exe --stealth status > stealth-status.txt 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content stealth-status.txt
+          if ($code -ne 0) { throw "rustdesk.exe --stealth status exited with $code" }
+          if ((Get-Content stealth-status.txt -Raw) -notmatch 'stealth: build=') { throw "unexpected --stealth status output" }
+
+      - name: Pack
+        run: |
+          Compress-Archive -Path ./rustdesk/* -DestinationPath ./stealth-${{ env.VARIANT }}-${{ env.VERSION }}-windows-x86_64.zip
+
+      - name: Upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: stealth-${{ env.VARIANT }}-windows-x86_64
+          path: stealth-${{ env.VARIANT }}-${{ env.VERSION }}-windows-x86_64.zip
+          if-no-files-found: error
+
+  linux:
+    name: linux x86_64 (${{ github.ref_name }})
+    if: ${{ inputs.targets == 'all' || inputs.targets == 'linux' }}
+    needs: [bridge]
+    # Built directly on the runner, i.e. glibc 2.35 baseline: the deb needs Ubuntu 22.04+.
+    # Upstream compiles inside an ubuntu18.04 container instead (glibc 2.27) because it also
+    # ships old-LTS machines; for testing on anything current this is fine and much simpler.
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Set swap space
+        uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
+        with:
+          swap-size-gb: 12
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -y
+          # `libunwind-dev` is a hard Depends of libgstreamer1.0-dev on ubuntu-22.04 and the
+          # runner image does not preinstall it (upstream's linux legs list it too) -- without
+          # it apt fails with "you have held broken packages".
+          sudo apt-get install -y \
+            build-essential clang cmake curl g++ gcc git libasound2-dev \
+            libayatana-appindicator3-dev libclang-dev libdrm-dev \
+            libegl1-mesa-dev libgles2-mesa-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev libgtk-3-dev libpulse-dev libva-dev \
+            libunwind-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev \
+            libxfixes-dev llvm-dev meson nasm ninja-build pkg-config python3 \
+            rpm tree unzip wget xz-utils
+          # scrap links the vcpkg opus, not the distro one: drop the system dev package so
+          # pkg-config can't win the link (upstream's container does the same).
+          sudo apt-get remove -y libopus-dev || true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: x86_64-unknown-linux-gnu
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
+        run: |
+          $VCPKG_ROOT/vcpkg install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Save vcpkg binary cache
+        if: ${{ always() }}
+        uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: x86_64-unknown-linux-gnu
+
+      - name: Install flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Patch flutter
+        run: |
+          if [[ "3.24.5" == "${{ env.FLUTTER_VERSION }}" ]]; then
+            FLUTTER_ROOT="$(dirname "$(dirname "$(which flutter)")")"
+            cp "${{ github.workspace }}/$FLUTTER_PATCH" "$FLUTTER_ROOT"
+            cd "$FLUTTER_ROOT"
+            git apply --ignore-whitespace "$(basename "$FLUTTER_PATCH")"
+          fi
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Blank brand assets (soft only)
+        if: ${{ inputs.strip-brand && env.VARIANT == 'soft' }}
+        run: bash stealth/strip-assets.sh
+
+      - name: Hard variant smoke (bins still compile)
+        # `stealth-hard` physically deletes the sciter UI, the tray and the whiteboard sources.
+        # The bin targets (rustdesk / service / naming) are what the deb's systemd unit and the
+        # macOS app bundle exec, so prove they still compile with those modules gone.
+        # Deliberately BEFORE the crate-type sed below: once crate-type is cdylib-only there is no
+        # rlib for a bin target to compile against, and this would fail for the wrong reason.
+        # Default features stay on (this branch's default set already includes `flutter`).
+        if: ${{ env.VARIANT == 'hard' }}
+        run: cargo check --locked --bins --features stealth
+
+      - name: Build only the cdylib
+        # Cargo.toml declares crate-type = ["cdylib", "staticlib", "rlib"]; the linux flutter bundle
+        # installs only librustdesk.so, and producing all three is what overruns a runner's RAM at
+        # link time (upstream's linux job seds the same thing).
+        run: sed -i 's/crate-type = \["cdylib", "staticlib", "rlib"\]/crate-type = ["cdylib"]/' Cargo.toml
+
+      - name: Build rustdesk lib
+        # Same feature set build.py would use (drm + drm-wake included), plus `stealth` from
+        # RUSTDESK_CARGO_EXTRA_FEATURES. Asking build.py keeps this cargo line and the deb
+        # step agreeing; the deb step asserts the staged binary really carries the drm markers
+        # and packages the libdrmtap.so it builds from the pinned sha (meson/ninja/libdrm-dev
+        # come from the apt list above).
+        run: |
+          FEATURES=$(python3 ./build.py --flutter --print-features)
+          echo "cargo features: $FEATURES"
+          cargo build --locked --lib --release --features "$FEATURES"
+
+      - name: Package deb
+        env:
+          DEB_ARCH: amd64
+        run: |
+          python3 ./build.py --flutter --skip-cargo
+          mv rustdesk-${{ env.VERSION }}.deb stealth-${{ env.VARIANT }}-${{ env.VERSION }}-linux-x86_64.deb
+
+      - name: Smoke test the CLI the deploy scripts use
+        # The bundle binary is what the deb installs, so prove the freshly linked
+        # librustdesk.so answers the CLI stealth/deploy-windows.ps1 and deploy-linux.sh use.
+        timeout-minutes: 3
+        run: |
+          set +e
+          ./flutter/build/linux/x64/release/bundle/rustdesk --stealth status > stealth-status.txt 2>&1
+          code=$?
+          set -e
+          cat stealth-status.txt
+          test $code -eq 0
+          grep -q 'stealth: build=' stealth-status.txt
+
+      - name: Pack the raw bundle too
+        # The deb is what you install; the bundle is what you run out of a folder while testing.
+        run: |
+          tar czf stealth-${{ env.VARIANT }}-${{ env.VERSION }}-linux-x86_64-bundle.tar.gz -C flutter/build/linux/x64/release bundle
+
+      - name: Upload deb
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: stealth-${{ env.VARIANT }}-linux-x86_64-deb
+          path: stealth-${{ env.VARIANT }}-${{ env.VERSION }}-linux-x86_64.deb
+          if-no-files-found: error
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: stealth-${{ env.VARIANT }}-linux-x86_64-bundle
+          path: stealth-${{ env.VARIANT }}-${{ env.VERSION }}-linux-x86_64-bundle.tar.gz
+          if-no-files-found: error
+
+  macos:
+    name: macos ${{ matrix.job.arch }} (${{ github.ref_name }})
+    if: ${{ inputs.targets == 'all' || inputs.targets == 'macos' }}
+    needs: [bridge]
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          # Same images upstream's macOS legs run on, so the Xcode/SDK combination is a known
+          # good one for this tree. (If a future Flutter-3.24.5-vs-Xcode problem shows up here,
+          # macos-15 / macos-15-intel is the fallback.)
+          - { arch: x86_64, os: macos-26-intel, target: x86_64-apple-darwin, vcpkg-triplet: x64-osx }
+          - { arch: aarch64, os: macos-26, target: aarch64-apple-darwin, vcpkg-triplet: arm64-osx }
+    runs-on: ${{ matrix.job.os }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install build runtime
+        run: |
+          # yasm: libvpx's asm path in vcpkg; llvm: libclang for bindgen (scrap/hwcodec);
+          # create-dmg: the packaging step below.
+          brew install llvm yasm create-dmg
+          command -v pkg-config >/dev/null || brew install pkg-config
+
+      - name: Install NASM
+        run: |
+          # NASM 2.x from the official release; brew's NASM 3.x is a rewrite whose CLI breaks
+          # the aom/libvpx assembly (same pin as upstream flutter-build.yml).
+          wget https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+          unzip nasm-2.16.03-macosx.zip
+          sudo cp nasm-2.16.03/nasm /usr/local/bin/nasm
+          nasm --version
+
+      - name: Install flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Patch flutter
+        run: |
+          if [[ "3.24.5" == "${{ env.FLUTTER_VERSION }}" ]]; then
+            cd "$(dirname "$(dirname "$(which flutter)")")"
+            git apply "${{ github.workspace }}/$FLUTTER_PATCH"
+          fi
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.MAC_RUST_VERSION }}
+          targets: ${{ matrix.job.target }}
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Restore vcpkg binary cache
+        # name = the Rust target triple, exactly like upstream's legs, so a cache upstream's
+        # master push saved (same VCPKG_COMMIT_ID) restores here too.
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: ${{ matrix.job.target }}
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
+        # Explicit --triplet (upstream does the same): without it vcpkg derives the triplet from
+        # the runner's arch, which only coincidentally matches the matrix on these two images.
+        run: |
+          if ! $VCPKG_ROOT/vcpkg \
+            install \
+            --triplet ${{ matrix.job.vcpkg-triplet }} \
+            --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+          head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
+        shell: bash
+
+      - name: Save vcpkg binary cache
+        if: ${{ always() }}
+        uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: ${{ matrix.job.target }}
+
+      - name: Blank brand assets (soft only)
+        if: ${{ inputs.strip-brand && env.VARIANT == 'soft' }}
+        run: bash stealth/strip-assets.sh
+
+      - name: Raise the deployment target (arm64)
+        # Same four seds as upstream's arm64 leg: build.py hardcodes MACOSX_DEPLOYMENT_TARGET=10.14,
+        # which is below the arm64 macOS floor, so build.py / Podfile / Cargo.toml / the Xcode
+        # project all have to agree on 12.3.
+        if: ${{ matrix.job.arch == 'aarch64' }}
+        run: |
+          MIN=12.3
+          sed -i '' -e "s/MACOSX_DEPLOYMENT_TARGET\=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN}/" build.py
+          sed -i '' -e "s/platform :osx, '.*'/platform :osx, '${MIN}'/" flutter/macos/Podfile
+          sed -i '' -e "s/osx_minimum_system_version = \"[0-9]*.[0-9]*\"/osx_minimum_system_version = \"${MIN}\"/" Cargo.toml
+          sed -i '' -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN};/" flutter/macos/Runner.xcodeproj/project.pbxproj
+          echo "MACOSX_DEPLOYMENT_TARGET=${MIN}" >> "$GITHUB_ENV"
+
+      - name: Build rustdesk
+        # No --screencapturekit: that is cpal's ScreenCaptureKit audio backend, and upstream only
+        # runs it on arm64 together with Flutter 3.44 (which drags in the `bridge-artifact-flutter-3.44`
+        # bridge and apply_flutter_3.44_source_patches.sh). Staying on 3.24.5 for both arches means
+        # one bridge artifact for everything; audio uses the CoreAudio path. Add
+        # `--screencapturekit` + the 3.44 leg if you want ScreenCaptureKit audio.
+        run: python3 ./build.py --flutter --hwcodec --unix-file-copy-paste
+
+      - name: Create unsigned dmg
+        run: |
+          CREATE_DMG="$(command -v create-dmg)"
+          CREATE_DMG="$(readlink -f "$CREATE_DMG")"
+          sed -i -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$CREATE_DMG"
+          create-dmg --icon "RustDesk.app" 200 190 --hide-extension "RustDesk.app" \
+            --window-size 800 400 --app-drop-link 600 185 \
+            stealth-${{ env.VARIANT }}-${{ env.VERSION }}-macos-${{ matrix.job.arch }}.dmg \
+            ./flutter/build/macos/Build/Products/Release/RustDesk.app
+
+      - name: Upload dmg
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          # A dmg is the upload unit: a directory or tar.gz here would destroy the symlink
+          # structure the app bundle relies on.
+          name: stealth-${{ env.VARIANT }}-macos-${{ matrix.job.arch }}
+          path: stealth-${{ env.VARIANT }}-${{ env.VERSION }}-macos-${{ matrix.job.arch }}.dmg
+          if-no-files-found: error
+
+  android:
+    name: android ${{ matrix.job.arch }} (${{ github.ref_name }})
+    if: ${{ inputs.targets == 'all' || inputs.targets == 'android' }}
+    needs: [bridge]
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          # `ndklib` = the NDK sysroot's per-ABI directory. It is NOT always the Rust target
+          # triple: for 32-bit arm the NDK calls it `arm-linux-androideabi` while the Rust target
+          # is `armv7-linux-androideabi`. Upstream's flutter-build.yml hardcodes both names, which
+          # is why this column exists.
+          - { arch: arm64-v8a, target: aarch64-linux-android, ndklib: aarch64-linux-android, lib: flutter/ndk_arm64.sh, platform: android-arm64 }
+          - { arch: armeabi-v7a, target: armv7-linux-androideabi, ndklib: arm-linux-androideabi, lib: flutter/ndk_arm.sh, platform: android-arm }
+          - { arch: x86_64, target: x86_64-linux-android, ndklib: x86_64-linux-android, lib: flutter/ndk_x64.sh, platform: android-x64 }
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake curl g++ g++-multilib gcc-multilib git llvm-dev libclang-dev \
+            nasm ninja-build openjdk-17-jdk-headless pkg-config
+
+      - name: Setup NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+
+      - name: Install Rust toolchain
+        # Pinned like upstream's android leg (RUST_VERSION, 1.75). Without this step the job
+        # uses whatever rustc the runner image ships, which drifts and changes the ABI of the
+        # `.so` we ship next to the same Flutter/Kotlin code.
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.job.target }}
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: ${{ matrix.job.target }}
+
+      - name: Install vcpkg dependencies for this ABI
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
+        run: |
+          if ! ./flutter/build_android_deps.sh "${{ matrix.job.arch }}"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+        shell: bash
+
+      - name: Save vcpkg binary cache
+        if: ${{ always() }}
+        uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: ${{ matrix.job.target }}
+
+      - name: Blank brand assets (soft only)
+        if: ${{ inputs.strip-brand && env.VARIANT == 'soft' }}
+        run: bash stealth/strip-assets.sh
+
+      - name: Build rustdesk lib
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        # The repo's own per-ABI script, so CI and a local Android build are the same command.
+        run: bash ./${{ matrix.job.lib }}
+
+      - name: Stage the .so where the Android build picks it up
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          test -f ./target/${{ matrix.job.target }}/release/liblibrustdesk.so
+          mkdir -p ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}
+          cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so \
+             ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}/librustdesk.so
+          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.job.ndklib }}/libc++_shared.so" \
+             ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}/
+          ls -l ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}/
+
+      - name: Install flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Patch flutter
+        run: |
+          if [[ "3.24.5" == "${{ env.FLUTTER_VERSION }}" ]]; then
+            FLUTTER_ROOT="$(dirname "$(dirname "$(which flutter)")")"
+            cp "${{ github.workspace }}/$FLUTTER_PATCH" "$FLUTTER_ROOT"
+            cd "$FLUTTER_ROOT"
+            git apply --ignore-whitespace "$(basename "$FLUTTER_PATCH")"
+          fi
+
+      - name: Gradle heap + debug signing
+        # Debug signing on purpose: a test APK you can sideload without supplying a keystore.
+        run: |
+          sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx3g/g" ./flutter/android/gradle.properties
+          sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build apk
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        working-directory: flutter
+        # --split-per-abi so the artifact name carries the ABI (app-<abi>-release.apk) and the
+        # apk stays small; --target-platform keeps gradle from building ABIs we did not compile.
+        run: flutter build apk --release --target-platform ${{ matrix.job.platform }} --split-per-abi
+
+      - name: Upload apk
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: stealth-${{ env.VARIANT }}-android-${{ matrix.job.arch }}
+          path: flutter/build/app/outputs/flutter-apk/app-${{ matrix.job.arch }}-release.apk
+          if-no-files-found: error
+
+  ios:
+    name: ios aarch64 (${{ github.ref_name }})
+    if: ${{ inputs.targets == 'ios' }}
+    needs: [bridge]
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install build runtime
+        run: brew install nasm yasm pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-apple-ios
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: aarch64-apple-ios
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
+        run: |
+          if ! $VCPKG_ROOT/vcpkg \
+            install \
+            --triplet arm64-ios \
+            --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+        shell: bash
+
+      - name: Save vcpkg binary cache
+        if: ${{ always() }}
+        uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: aarch64-apple-ios
+
+      - name: Blank brand assets (soft only)
+        if: ${{ inputs.strip-brand && env.VARIANT == 'soft' }}
+        run: bash stealth/strip-assets.sh
+
+      - name: Build rustdesk static lib
+        # Runner.xcodeproj links ../../target/aarch64-apple-ios/release/liblibrustdesk.a by path,
+        # so the .a has to sit in this same checkout when the Xcode build runs.
+        run: bash ./flutter/ios_arm64.sh
+
+      - name: Install flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Patch flutter
+        run: |
+          if [[ "3.24.5" == "${{ env.FLUTTER_VERSION }}" ]]; then
+            FLUTTER_ROOT="$(dirname "$(dirname "$(which flutter)")")"
+            cp "${{ github.workspace }}/$FLUTTER_PATCH" "$FLUTTER_ROOT"
+            cd "$FLUTTER_ROOT"
+            git apply --ignore-whitespace "$(basename "$FLUTTER_PATCH")"
+          fi
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build ipa (unsigned)
+        working-directory: flutter
+        run: flutter build ipa --release --no-codesign
+
+      - name: Upload ipa
+        # Unsigned: an iOS host cannot serve a session anyway, this artifact is proof the
+        # stealth code compiles/links for iOS and that the brand assets are gone.
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: stealth-${{ env.VARIANT }}-ios-aarch64
+          path: flutter/build/ios/ipa/*.ipa
+          if-no-files-found: error
