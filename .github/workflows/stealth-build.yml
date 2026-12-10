@@ -83,6 +83,10 @@ env:
   FLUTTER_PATCH: ".github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
   # The stealth feature is cargo-level; no build.py flag exists for it, hence this.
   RUSTDESK_CARGO_EXTRA_FEATURES: "stealth"
+  # Transient runner-side network errors should not fail a leg: cargo/rustup retry internally.
+  CARGO_NET_RETRY: "5"
+  CARGO_HTTP_MULTIPLEXING: "false"
+  RUSTUP_MAX_RETRIES: "5"
   # Compile-time relay pin (src/stealth.rs BAKED_*). Empty string => nothing baked.
   RUSTDESK_STEALTH_SERVER: ${{ inputs.stealth-server }}
   RUSTDESK_STEALTH_KEY: ${{ inputs.stealth-key }}
@@ -123,11 +127,32 @@ jobs:
 
       # libclang for bindgen (scrap/hwcodec).
       - name: Install LLVM
+        id: retry1-install-llvm
+        continue-on-error: true
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: ${{ env.LLVM_VERSION }}
+      - name: Install LLVM (retry)
+        if: ${{ steps.retry1-install-llvm.outcome == 'failure' }}
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      # The Flutter SDK archive is ~1.4 GB and the runner's download of it dies now and then
+      # halfway through (`curl: (56) Recv failure: Operation timed out`), which fails the whole
+      # leg for no reason. Every `Install flutter` below is therefore attempt 1 (allowed to
+      # fail) + attempt 2 (must succeed). rustup/cargo/pub already retry internally
+      # (RUSTUP_MAX_RETRIES / CARGO_NET_RETRY), so only the SDK download needs this.
       - name: Install flutter
+        id: flutter-a
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        continue-on-error: true
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+      - name: Install flutter (retry)
+        if: ${{ steps.flutter-a.outcome == 'failure' }}
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with:
           channel: "stable"
@@ -146,15 +171,38 @@ jobs:
 
       - name: Get Flutter packages (lockfile enforced)
         working-directory: flutter
-        run: flutter pub get --enforce-lockfile
+        # pub.dev throttles the same way maven central does, so retry like the other legs.
+        run: |
+          for attempt in 1 2 3; do
+            if flutter pub get --enforce-lockfile; then exit 0; fi
+            echo "pub get failed (attempt $attempt/3)"; sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Install Rust toolchain
+        id: retry2-install-rust-toolchain
+        continue-on-error: true
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+      - name: Install Rust toolchain (retry)
+        if: ${{ steps.retry2-install-rust-toolchain.outcome == 'failure' }}
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-pc-windows-msvc
 
       - name: Setup vcpkg
+        id: retry3-setup-vcpkg
+        continue-on-error: true
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Setup vcpkg (retry)
+        if: ${{ steps.retry3-setup-vcpkg.outcome == 'failure' }}
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: C:\vcpkg
@@ -282,7 +330,10 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -y
+          # Acquire::Retries: runner->mirror connections drop now and then, and an interrupted
+          # .deb download fails the whole leg; apt can retry those by itself.
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          sudo apt-get update -y || sudo apt-get update -y
           # `libunwind-dev` is a hard Depends of libgstreamer1.0-dev on ubuntu-22.04 and the
           # runner image does not preinstall it (upstream's linux legs list it too) -- without
           # it apt fails with "you have held broken packages".
@@ -299,12 +350,29 @@ jobs:
           sudo apt-get remove -y libopus-dev || true
 
       - name: Install Rust toolchain
+        id: retry4-install-rust-toolchain
+        continue-on-error: true
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-unknown-linux-gnu
+      - name: Install Rust toolchain (retry)
+        if: ${{ steps.retry4-install-rust-toolchain.outcome == 'failure' }}
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-unknown-linux-gnu
 
       - name: Setup vcpkg
+        id: retry5-setup-vcpkg
+        continue-on-error: true
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Setup vcpkg (retry)
+        if: ${{ steps.retry5-setup-vcpkg.outcome == 'failure' }}
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: /opt/artifacts/vcpkg
@@ -330,6 +398,14 @@ jobs:
           name: x86_64-unknown-linux-gnu
 
       - name: Install flutter
+        id: flutter-a
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        continue-on-error: true
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Install flutter (retry)
+        if: ${{ steps.flutter-a.outcome == 'failure' }}
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with:
           channel: "stable"
@@ -346,7 +422,13 @@ jobs:
 
       - name: Get Flutter packages (lockfile enforced)
         working-directory: flutter
-        run: flutter pub get --enforce-lockfile
+        # pub.dev throttles the same way maven central does.
+        run: |
+          for attempt in 1 2 3; do
+            if flutter pub get --enforce-lockfile; then exit 0; fi
+            echo "pub get failed (attempt $attempt/3)"; sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Blank brand assets (soft only)
         if: ${{ inputs.strip-brand && env.VARIANT == 'soft' }}
@@ -448,20 +530,36 @@ jobs:
         run: |
           # yasm: libvpx's asm path in vcpkg; llvm: libclang for bindgen (scrap/hwcodec);
           # create-dmg: the packaging step below.
-          brew install llvm yasm create-dmg
-          command -v pkg-config >/dev/null || brew install pkg-config
+          # ghcr.io bottle downloads are the flaky part of brew here, so retry the whole install.
+          for attempt in 1 2 3; do
+            if brew install llvm yasm create-dmg &&
+               { command -v pkg-config >/dev/null || brew install pkg-config; }; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            echo "brew install failed (attempt $attempt/3)"; sleep $((attempt * 20))
+          done
 
       - name: Install NASM
         run: |
           # NASM 2.x from the official release; brew's NASM 3.x is a rewrite whose CLI breaks
           # the aom/libvpx assembly (same pin as upstream flutter-build.yml).
-          wget https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          # -t retries the download (brew has no nasm bottle on this image, hence the direct fetch).
+          wget -t 5 https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
           echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
           unzip nasm-2.16.03-macosx.zip
           sudo cp nasm-2.16.03/nasm /usr/local/bin/nasm
           nasm --version
 
       - name: Install flutter
+        id: flutter-a
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        continue-on-error: true
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Install flutter (retry)
+        if: ${{ steps.flutter-a.outcome == 'failure' }}
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: "stable"
@@ -476,15 +574,37 @@ jobs:
 
       - name: Get Flutter packages (lockfile enforced)
         working-directory: flutter
-        run: flutter pub get --enforce-lockfile
+        # pub.dev throttles the same way maven central does, so retry like the other legs.
+        run: |
+          for attempt in 1 2 3; do
+            if flutter pub get --enforce-lockfile; then exit 0; fi
+            echo "pub get failed (attempt $attempt/3)"; sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Install Rust toolchain
+        id: retry6-install-rust-toolchain
+        continue-on-error: true
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.MAC_RUST_VERSION }}
+          targets: ${{ matrix.job.target }}
+      - name: Install Rust toolchain (retry)
+        if: ${{ steps.retry6-install-rust-toolchain.outcome == 'failure' }}
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: ${{ env.MAC_RUST_VERSION }}
           targets: ${{ matrix.job.target }}
 
       - name: Setup vcpkg
+        id: retry7-setup-vcpkg
+        continue-on-error: true
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Setup vcpkg (retry)
+        if: ${{ steps.retry7-setup-vcpkg.outcome == 'failure' }}
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
@@ -611,10 +731,16 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            clang cmake curl g++ g++-multilib gcc-multilib git llvm-dev libclang-dev \
-            nasm ninja-build openjdk-17-jdk-headless pkg-config
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          for attempt in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y \
+              clang cmake curl g++ g++-multilib gcc-multilib git llvm-dev libclang-dev \
+              nasm ninja-build openjdk-17-jdk-headless pkg-config; then
+              exit 0
+            fi
+            echo "apt failed (attempt $attempt/3)"; sleep $((attempt * 20))
+          done
+          exit 1
 
       - name: Setup NDK
         id: setup-ndk
@@ -624,6 +750,17 @@ jobs:
           add-to-path: true
 
       - name: Install Rust toolchain
+        id: retry8-install-rust-toolchain
+        continue-on-error: true
+        # Pinned like upstream's android leg (RUST_VERSION, 1.75). Without this step the job
+        # uses whatever rustc the runner image ships, which drifts and changes the ABI of the
+        # `.so` we ship next to the same Flutter/Kotlin code.
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.job.target }}
+      - name: Install Rust toolchain (retry)
+        if: ${{ steps.retry8-install-rust-toolchain.outcome == 'failure' }}
         # Pinned like upstream's android leg (RUST_VERSION, 1.75). Without this step the job
         # uses whatever rustc the runner image ships, which drifts and changes the ABI of the
         # `.so` we ship next to the same Flutter/Kotlin code.
@@ -633,9 +770,29 @@ jobs:
           targets: ${{ matrix.job.target }}
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
+        # CARGO_NET_RETRY makes cargo retry the crates.io fetches; the loop is the belt.
+        # (HTTP/2 multiplexing is disabled because a single reset connection then kills every
+        # in-flight request, which is how these downloads usually fail.)
+        env:
+          CARGO_NET_RETRY: "5"
+          CARGO_HTTP_MULTIPLEXING: "false"
+        run: |
+          for attempt in 1 2 3; do
+            if cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked; then exit 0; fi
+            echo "cargo install cargo-ndk failed (attempt $attempt/3)"; sleep $((attempt * 20))
+          done
+          exit 1
 
       - name: Setup vcpkg
+        id: retry9-setup-vcpkg
+        continue-on-error: true
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Setup vcpkg (retry)
+        if: ${{ steps.retry9-setup-vcpkg.outcome == 'failure' }}
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: /opt/artifacts/vcpkg
@@ -696,6 +853,14 @@ jobs:
           ls -l ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}/
 
       - name: Install flutter
+        id: flutter-a
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        continue-on-error: true
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Install flutter (retry)
+        if: ${{ steps.flutter-a.outcome == 'failure' }}
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with:
           channel: "stable"
@@ -710,15 +875,31 @@ jobs:
             git apply --ignore-whitespace "$(basename "$FLUTTER_PATCH")"
           fi
 
-      - name: Gradle heap + debug signing
+      - name: Gradle heap + debug signing + fetch retries
         # Debug signing on purpose: a test APK you can sideload without supplying a keystore.
+        # The repository retry properties matter: repo.maven.apache.org answers `429 Too Many
+        # Requests` to three concurrent gradle clients, and Gradle's default is a single attempt.
         run: |
           sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx3g/g" ./flutter/android/gradle.properties
           sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
+          cat >> ./flutter/android/gradle.properties <<'PROPS'
+          systemProp.org.gradle.internal.http.connectionTimeout=120000
+          systemProp.org.gradle.internal.http.readTimeout=120000
+          systemProp.org.gradle.internal.repository.max.tentatives=5
+          systemProp.org.gradle.internal.repository.max.retries=5
+          systemProp.org.gradle.internal.repository.initial.backoff=1000
+          PROPS
+          tail -n 8 ./flutter/android/gradle.properties
 
       - name: Get Flutter packages (lockfile enforced)
         working-directory: flutter
-        run: flutter pub get --enforce-lockfile
+        # pub.dev throttles the same way maven central does.
+        run: |
+          for attempt in 1 2 3; do
+            if flutter pub get --enforce-lockfile; then exit 0; fi
+            echo "pub get failed (attempt $attempt/3)"; sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Build apk
         env:
@@ -726,7 +907,26 @@ jobs:
         working-directory: flutter
         # --split-per-abi so the artifact name carries the ABI (app-<abi>-release.apk) and the
         # apk stays small; --target-platform keeps gradle from building ABIs we did not compile.
-        run: flutter build apk --release --target-platform ${{ matrix.job.platform }} --split-per-abi
+        # Flutter's own gradle retry is one attempt with a 100 ms wait, which is not enough for a
+        # 429 window, so retry here too -- but only on network-shaped failures, so a real compile
+        # error still reports on the first attempt.
+        run: |
+          ok=
+          for attempt in 1 2 3; do
+            if flutter build apk --release --target-platform ${{ matrix.job.platform }} --split-per-abi \
+                 >"apk-attempt-$attempt.log" 2>&1; then
+              ok=1; cat "apk-attempt-$attempt.log"; break
+            fi
+            cat "apk-attempt-$attempt.log"
+            if grep -qE '429 Too Many Requests|Could not resolve|Could not GET|Could not download|Recv failure|Connection reset|timed out|Too Many Requests' "apk-attempt-$attempt.log"; then
+              echo "::warning::dependency download failed, retrying the apk build (attempt $attempt/3)"
+              sleep 90
+            else
+              echo "::error::apk build failed for a non-network reason, not retrying"
+              break
+            fi
+          done
+          test -n "$ok"
 
       - name: Upload apk
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -753,15 +953,37 @@ jobs:
           path: ./
 
       - name: Install build runtime
-        run: brew install nasm yasm pkg-config
+        # brew's bottle downloads are the flaky part; retry the whole install.
+        run: |
+          for attempt in 1 2 3; do
+            if brew install nasm yasm pkg-config; then exit 0; fi
+            echo "brew install failed (attempt $attempt/3)"; sleep $((attempt * 20))
+          done
+          exit 1
 
       - name: Install Rust toolchain
+        id: retry10-install-rust-toolchain
+        continue-on-error: true
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-apple-ios
+      - name: Install Rust toolchain (retry)
+        if: ${{ steps.retry10-install-rust-toolchain.outcome == 'failure' }}
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: aarch64-apple-ios
 
       - name: Setup vcpkg
+        id: retry11-setup-vcpkg
+        continue-on-error: true
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Setup vcpkg (retry)
+        if: ${{ steps.retry11-setup-vcpkg.outcome == 'failure' }}
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
@@ -808,6 +1030,14 @@ jobs:
         run: bash ./flutter/ios_arm64.sh
 
       - name: Install flutter
+        id: flutter-a
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        continue-on-error: true
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Install flutter (retry)
+        if: ${{ steps.flutter-a.outcome == 'failure' }}
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with:
           channel: "stable"
@@ -824,7 +1054,13 @@ jobs:
 
       - name: Get Flutter packages (lockfile enforced)
         working-directory: flutter
-        run: flutter pub get --enforce-lockfile
+        # pub.dev throttles the same way maven central does.
+        run: |
+          for attempt in 1 2 3; do
+            if flutter pub get --enforce-lockfile; then exit 0; fi
+            echo "pub get failed (attempt $attempt/3)"; sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Build ipa (unsigned)
         working-directory: flutter

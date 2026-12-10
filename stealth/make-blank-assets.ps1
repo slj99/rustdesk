@@ -5,6 +5,7 @@
 #   blank.png          32x32 fully transparent png  (generic replacement)
 #   blank.ico          32x32 32bpp transparent ico  (windows: app icon, tray icon)
 #   blank.icns         mac 128x128 icns wrapping blank.png
+#   blank.svg          1x1 empty svg (res/scalable.svg, flutter/assets/icon.svg)
 # Write-Host is used so the script is usable interactively.
 
 $ErrorActionPreference = 'Stop'
@@ -34,10 +35,15 @@ $icon.Dispose()
 $bmpIco.Dispose()
 Write-Host "wrote $ico"
 
+# ---- blank.svg (1x1, nothing to draw) ---------------------------------------
+# Same bytes as the hard variant's blanked svgs, so both variants ship identical art.
+$svg = Join-Path $out 'blank.svg'
+[System.IO.File]::WriteAllText($svg, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" viewBox="0 0 1 1"></svg>')
+Write-Host "wrote $svg"
+
 # ---- blank.icns (icns container with one ic07 = 128x128 png) ---------------
 # mac only accepts ic07..ic13 png entries; 128x128 is enough, the system upscales.
-$icns = Join-Path $out 'blank.icns'
-$bmp2 = New-Object System.Drawing.Bitmap 128, 128
+$icns = Join-Path $out 'blank.icns'$bmp2 = New-Object System.Drawing.Bitmap 128, 128
 $ms = New-Object System.IO.MemoryStream
 $bmp2.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp2.Dispose()

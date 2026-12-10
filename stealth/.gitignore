@@ -1,5 +1,6 @@
 backup/
 
-# `*png` is ignored by the repository's top-level .gitignore, but the blank
+# `*png` / `*svg` are ignored by the repository's top-level .gitignore, but the blank
 # replacement icons here are part of the patch.
 !assets/*.png
+!assets/*.svg

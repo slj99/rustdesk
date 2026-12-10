@@ -60,11 +60,20 @@ $mapPng = @(
     'res\64x64.png',
     'res\128x128.png',
     'res\128x128@2x.png',
-    'flutter\assets\icon.png',
     'flutter\assets\scam.png',
     'flutter\ios\Runner\Assets.xcassets\LaunchImage.imageset\LaunchImage.png'
     'flutter\ios\Runner\Assets.xcassets\LaunchImage.imageset\LaunchImage@2x.png'
     'flutter\ios\Runner\Assets.xcassets\LaunchImage.imageset\LaunchImage@3x.png'
+)
+# flutter\assets is copied verbatim into the app bundle (pubspec `assets: - assets/`), so
+# icon.svg here is what the shipped bundle shows. There is no flutter\assets\icon.png in the
+# tree; common.dart falls back to assets/icon.svg.
+$mapSvg = @(
+    'flutter\assets\icon.svg',
+    'res\logo.svg',
+    'res\design.svg',
+    'res\rustdesk-banner.svg',
+    'res\scalable.svg'
 )
 $mapIcns = @(
     'flutter\macos\Runner\AppIcon.icns'
@@ -74,6 +83,7 @@ if ($Restore) {
     Ensure-Assets | Out-Null
     foreach ($f in $mapIco) { Replace-File $f 'blank.ico' }
     foreach ($f in $mapPng) { Replace-File $f 'blank.png' }
+    foreach ($f in $mapSvg) { Replace-File $f 'blank.svg' }
     foreach ($f in $mapIcns) { Replace-File $f 'blank.icns' }
     # launcher / notification icons
     Get-ChildItem -Path (Join-Path $root 'flutter\android\app\src\main\res') -Recurse -Include 'ic_launcher*.png', 'ic_stat_logo.png' -ErrorAction SilentlyContinue |
@@ -97,6 +107,7 @@ Ensure-Assets
 New-Item -ItemType Directory -Force -Path $backup | Out-Null
 foreach ($f in $mapIco) { Replace-File $f 'blank.ico' }
 foreach ($f in $mapPng) { Replace-File $f 'blank.png' }
+foreach ($f in $mapSvg) { Replace-File $f 'blank.svg' }
 foreach ($f in $mapIcns) { Replace-File $f 'blank.icns' }
 
 # Android: the notification icon is always blanked; the launcher icons are optional.
@@ -133,6 +144,26 @@ if ($NeutralizeVersionInfo) {
         $text = $text -replace '(VALUE "OriginalFilename",\s*)`"[^`"]*`"', "`$1`"$ProductName.exe`""
         Set-Content -NoNewline -Path $rc -Value $text
         Write-Host "neutralized version info in flutter\windows\runner\Runner.rc (ProductName=$ProductName)"
+    }
+}
+
+# Self-check, mirrors the one in stealth/strip-assets.sh: Replace-File silently skips paths that
+# do not exist, which once hid the fact that this list named flutter\assets\icon.png (there is no
+# such file) while the real flutter\assets\icon.svg and the 640 KB scam.png screenshot stayed
+# branded in the shipped bundle.
+$critical = @(
+    'flutter\assets\icon.svg',
+    'flutter\assets\scam.png',
+    'res\icon.png',
+    'res\icon.ico',
+    'res\logo.svg'
+)
+foreach ($f in $critical) {
+    $p = Join-Path $root $f
+    if (-not (Test-Path $p)) { continue }
+    $n = (Get-Item $p).Length
+    if ($n -gt 4096) {
+        throw "strip-assets: $f is still $n bytes -- it was not blanked, the artifact stays branded"
     }
 }
 

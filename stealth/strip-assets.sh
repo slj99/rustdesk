@@ -19,7 +19,9 @@ for a in "$@"; do
   esac
 done
 
-[ -f "$assets/blank.ico" ] || { echo "missing $assets/blank.ico (run stealth/make-blank-assets.ps1 on a Windows box, or commit the assets)"; exit 1; }
+for need in blank.ico blank.png blank.icns blank.svg; do
+  [ -f "$assets/$need" ] || { echo "missing $assets/$need (run stealth/make-blank-assets.ps1 on a Windows box, or commit the assets)"; exit 1; }
+done
 
 repl() { # repl <relative path> <asset name>
   local rel="$1" with="$2" target="$root/$1" bak="$backup/$1"
@@ -39,10 +41,16 @@ mkdir -p "$backup"
 for f in res/icon.ico res/tray-icon.ico flutter/windows/runner/resources/app_icon.ico; do repl "$f" blank.ico; done
 for f in res/icon.png res/mac-icon.png res/mac-tray-dark-x2.png res/mac-tray-light-x2.png \
          res/32x32.png res/64x64.png res/128x128.png 'res/128x128@2x.png' \
-         flutter/assets/icon.png \
+         flutter/assets/scam.png \
          flutter/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage.png \
          flutter/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@2x.png \
          flutter/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@3x.png; do repl "$f" blank.png; done
+# `flutter/assets/` is copied verbatim into the app bundle (pubspec `assets: - assets/`), so this
+# is the list that decides what the *shipped* artifact looks like. Note `icon.svg`, not `icon.png`:
+# flutter/lib/common.dart falls back to assets/icon.svg, and there is no icon.png in the tree.
+for f in flutter/assets/icon.svg res/logo.svg res/design.svg res/rustdesk-banner.svg res/scalable.svg; do
+  repl "$f" blank.svg
+done
 repl flutter/macos/Runner/AppIcon.icns blank.icns
 
 # Android
@@ -61,6 +69,21 @@ fi
 if [ -d "$root/flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset" ]; then
   while IFS= read -r f; do repl "${f#$root/}" blank.png; done \
     < <(find "$root/flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset" -name 'Icon-App-*.png')
+fi
+
+# Self-check. `repl` deliberately skips paths that do not exist, which once silently hid the fact
+# that the list named `flutter/assets/icon.png` (there is no such file) while the real
+# `flutter/assets/icon.svg` and the 640 KB `flutter/assets/scam.png` screenshot stayed brand-marked
+# in the shipped bundle. These are the files that reach the artifact, so refuse to claim success.
+if [ "$restore" != "1" ]; then
+  for f in flutter/assets/icon.svg flutter/assets/scam.png res/icon.png res/icon.ico res/logo.svg; do
+    [ -e "$root/$f" ] || continue
+    n=$(wc -c < "$root/$f")
+    if [ "$n" -gt 4096 ]; then
+      echo "strip-assets: $f is still $n bytes -- it was not blanked, the artifact stays branded"
+      exit 1
+    fi
+  done
 fi
 
 echo done
