@@ -240,7 +240,7 @@ git diff --binary --output=../patches/rustdesk-stealth.patch      $base refs/hea
 git diff --binary --output=../patches/rustdesk-stealth-hard.patch $base refs/heads/stealth-hard
 ```
 
-复验（必须在干净基线上做，不能在分支工作树里）：`git worktree add --detach <tmp> $base`，进去 `git apply --binary --check` 再 `--apply` 两枚 patch，然后 `git add -A && git write-tree` 应当等于 `git rev-parse refs/heads/stealth-hard^{tree}`（= 打完全套等于硬版分支，一字不差）。当前实测：`--check`/`--apply` 全 ok、tree 一致 `True`。
+复验（必须在干净基线上做，不能在分支工作树里）：`git worktree add --detach <tmp> $base`，进去 `git apply --binary --check` 再 `--apply` 两枚 patch，然后 `git add -A && git write-tree` 应当等于 `git rev-parse refs/heads/stealth-hard^{tree}`（= 打完全套等于硬版分支，一字不差）。2026-12-11 复验过（分支已含本机 android/macOS 两个构建脚本 + §6.5/§6.6 文档）：四步 `git apply` 全 exit 0、`write-tree` 与 `stealth-hard^{tree}` 一致 `True`（123 个改动条目）。四枚 patch 随分支头重生成，放在 `E:\work\`（不入 git），逐文件大小 + sha256 见同目录 `sha256sums.txt`；生成与复验两段脚本在 `C:\Users\hiim\AppData\Local\Temp\opencode\{patch-gen.ps1,patch-verify.ps1}`。
 
 ### 6.3 本机 Windows 编译（校验 + debug 用）
 
