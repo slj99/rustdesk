@@ -978,12 +978,20 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           test -f ./target/${{ matrix.job.target }}/release/liblibrustdesk.so
-          mkdir -p ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}
-          cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so \
-             ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}/librustdesk.so
+          jni=./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}
+          # The name inside the apk follows RUSTDESK_STEALTH_NATIVE_LIB: `ffi.kt` loads
+          # `BuildConfig.NATIVE_LIB`, which `app/build.gradle` reads from that variable and
+          # falls back to `hostcore`. So the default below has to stay equal to gradle's
+          # fallback, or the loader looks for a name that is not in the package.
+          # The cargo archive itself keeps its own name (the desktop builds link against it).
+          native="${RUSTDESK_STEALTH_NATIVE_LIB:-hostcore}"
+          mkdir -p "$jni"
+          # a stale name would be packaged next to the new one and never loaded
+          find "$jni" -name 'lib*.so' ! -name "lib$native.so" ! -name 'libc++_shared.so' -delete
+          cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so "$jni/lib$native.so"
           cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.job.ndklib }}/libc++_shared.so" \
-             ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}/
-          ls -l ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}/
+             "$jni/"
+          ls -l "$jni"
 
       - name: Install flutter
         id: flutter-a

@@ -4,10 +4,16 @@
 #
 #   sudo bash stealth/deploy-linux.sh -p S3cret-pw
 #   sudo bash stealth/deploy-linux.sh -p S3cret-pw -i 123456789 -s rustdesk.example.com -k <pubkey>
-#   sudo bash stealth/deploy-linux.sh -P                     # only print status + id
+#   sudo bash stealth/deploy-linux.sh -P                        # only print status + id
+#   sudo bash stealth/deploy-linux.sh -p <pw> -a DeskRelay      # a build renamed at build time
 set -euo pipefail
 
+# The build's identity: what `RUSTDESK_STEALTH_APP_NAME` was set to. The boot service,
+# the desktop/autostart entries and the config directory all carry that name
+# (stealth/README.md §2.1), while the executable on disk may still be called `rustdesk`
+# (flutter's CMake `BINARY_NAME`), hence the separate -b.
 APP=rustdesk
+BIN=""
 PASSWORD=""
 ID=""
 SERVER=""
@@ -16,7 +22,7 @@ API=""
 RELAY=""
 PRINT_ONLY=0
 
-while getopts "p:i:s:k:A:R:a:P" opt; do
+while getopts "p:i:s:k:A:R:a:b:P" opt; do
   case "$opt" in
     p) PASSWORD="$OPTARG" ;;
     i) ID="$OPTARG" ;;
@@ -24,20 +30,30 @@ while getopts "p:i:s:k:A:R:a:P" opt; do
     k) KEY="$OPTARG" ;;          # public key of the self-hosted server
     A) API="$OPTARG" ;;
     R) RELAY="$OPTARG" ;;
-    a) APP="$OPTARG" ;;          # custom client / renamed binary
+    a) APP="$OPTARG" ;;          # identity of this build (service / config names)
+    b) BIN="$OPTARG" ;;          # explicit path to the executable
     P) PRINT_ONLY=1 ;;
-    *) echo "usage: $0 -p <password> [-i <id>] [-s <server> [-k <key>] [-A <api>] [-R <relay>]] [-a <app name>] [-P]"; exit 1 ;;
+    *) echo "usage: $0 -p <password> [-i <id>] [-s <server> [-k <key>] [-A <api>] [-R <relay>]] [-a <app name>] [-b <exe path>] [-P]"; exit 1 ;;
   esac
 done
 
 if [ "$(id -u)" != "0" ]; then echo "run as root (sudo)"; exit 1; fi
 
-RD="$APP"
-command -v "$RD" >/dev/null 2>&1 || RD="/opt/$APP/$APP"
-[ -x "$RD" ] || { echo "$APP not found, pass -a <path>"; exit 1; }
+if [ -z "$BIN" ]; then
+  # the identity first, upstream's name as the fallback: a renamed build still installs
+  # its executable under whatever the toolchain produced, the package decides that
+  for cand in "$APP" rustdesk "/opt/$APP/$APP" "/usr/bin/$APP" "/opt/rustdesk/rustdesk" "/usr/bin/rustdesk"; do
+    found="$(command -v "$cand" 2>/dev/null || true)"
+    if [ -n "$found" ]; then BIN="$found"; break; fi
+    if [ -x "$cand" ]; then BIN="$cand"; break; fi
+  done
+fi
+RD="$BIN"
+[ -n "$RD" ] && [ -x "$RD" ] || { echo "no executable found for '$APP', pass -b <path>"; exit 1; }
 
 if [ "$PRINT_ONLY" = "1" ]; then
   "$RD" --stealth status
+  "$RD" --stealth guard status
   "$RD" --get-id
   exit 0
 fi
@@ -66,10 +82,14 @@ if [ -n "$SERVER$KEY$API$RELAY" ]; then
 fi
 [ -n "$ID" ] && "$RD" --set-id "$ID"
 
-# 3. password-only access + permanent password + authorized marker
+# 3. password-only access + permanent password + authorized marker.
+#    This is also the moment the watchdogs are armed: an authorized machine starts two
+#    processes that watch each other (stealth/README.md §2.2).
 "$RD" --stealth authorize --password "$PASSWORD"
 
 echo '=== stealth state ==='
 "$RD" --stealth status
+echo '=== watchdogs ==='
+"$RD" --stealth guard status
 echo '=== id (give this to the controller) ==='
 "$RD" --get-id
