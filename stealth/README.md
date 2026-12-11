@@ -368,6 +368,77 @@ stealth-hard-portable-windows-x86_64.exe --stealth status   → 同上，被控�
 9. 本机 shell 所在的窗口站不是完整交互桌面时，服务端会刷 `HDR DuplicateOutput1 failed: hr=0x80070005` + `Error of monitor0 service: Failed to copy screen to Windows buffer` —— 会话照样建立（有 `new video service` / `new encoder`），只是画面是黑的；这是跑测试的环境，不是隐密改造的问题。
 10. 两个变体同机互连会有 `Rejected unauthorized connection on ipc channel due to executable mismatch`（soft 的服务端 ↔ hard 的客户端，上游 v1.5.5 的本地 ipc 会校验对端 exe 路径）——只是本机 ipc 的噪音，不影响 tcp 会话。实际部署两端用同一个 exe 就不会出现。
 
+### 6.5 本机 Android 编译（Windows 宿主，出 apk）
+
+`stealth\build-android.ps1`（已入库）与 CI 的 android 腿同序：vcpkg C 库 → `cargo ndk` 编 rust 核心 → 拷 `jniLibs` → gradle 补丁 → `flutter build apk` → 改名 + sha256。本机口径（2026-12-11 定）：**只 arm64-v8a** + **soft** + **debug 签名**（不用 keystore，可直接 sideload）。
+
+```powershell
+stealth\build-android.ps1 -Abi arm64-v8a -Only all          # deps → lib → apk 全程
+stealth\build-android.ps1 -Abi arm64-v8a -Only deps         # 只装 vcpkg C 库（含 openssl/libsodium + x64 COFF 件）
+stealth\build-android.ps1 -Abi arm64-v8a -Only lib -Clean   # 只 rust 核心（-Clean 清掉被我们改过 build.rs 的 crate 缓存）
+stealth\build-android.ps1 -Abi arm64-v8a -Only apk          # 只 gradle/flutter 打包
+# hard 变体：-Tree E:\work\rustdesk-hard（分支名决定 soft/hard，产物名自动跟着变）
+```
+
+前置件（版本全部钉 CI android job 的值，env 单一真源 = `D:\android-env.cmd`）：
+
+| 组件 | 版本 | 装在哪 |
+|---|---|---|
+| JDK | 17.0.13+11 | `D:\java\jdk-17.0.13+11` |
+| Android SDK | platform-tools + `platforms;android-36` + `build-tools;36.0.0`（许可已 accept） | `D:\Android` |
+| NDK | **r28c** | `D:\Android\ndk\android-ndk-r28c` |
+| cargo-ndk | 3.1.2 | `cargo install` |
+| Rust | **1.75.0** + `aarch64/armv7/x86_64-linux-android` | rustup |
+| Flutter | 3.24.5（+ `flutter_3.24.4_dropdown_menu_enableFilter.diff`） | `D:\flutter\flutter` |
+| vcpkg | `D:\vcpkg`，triplet `arm64-android`（真件）+ `x64-windows-static`（宿主 COFF 件） | 见坑 1/3 |
+| LLVM | 15.0.6（bindgen 的 libclang，NDK r28 不带） | `C:\Program Files\LLVM\bin` |
+| Git bash | `C:\Program Files\Git\bin\bash.exe`（跑 `flutter/ndk_arm64.sh`） | 已有 |
+
+本机实测（soft / arm64-v8a / debug 签名 / `--features flutter,hwcodec,stealth`）：
+
+- rust 腿（= `flutter/ndk_arm64.sh`）冷编 **9m16s** ⇒ `target/aarch64-linux-android/release/liblibrustdesk.so` **38 676 696 B**，脚本把它 + NDK 的 `libc++_shared.so`（9 236 352 B）放进 `flutter/android/app/src/main/jniLibs/arm64-v8a/`（这两个文件被 `flutter/.gitignore:40` 排除，不入库）。
+- apk 腿 ⇒ `flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`（flutter 报 29.2 MB）→ `build\out\stealth-soft-android-arm64-v8a.apk` = **30 665 114 B**，sha256 `C850AD8C7E7AD2EB1C42D542254CF840258CCB16CF8B641C7CB0D3A5B37DA2A0`。
+- 产物复核（`D:\Android\build-tools\36.0.0\aapt.exe dump badging`）：`package: name='com.carriez.flutter_hbb' versionCode='2073' versionName='1.5.5'`、`sdkVersion:'22'`、`targetSdkVersion:'36'`、`native-code: arm64-v8a`；zip 内 `lib/arm64-v8a/{librustdesk.so 38 676 696, libflutter.so 10 714 752, libapp.so 12 518 304, libc++_shared.so 9 236 352}`；签名 = debug key（`META-INF/CERT.RSA`）。名字与 CI 的 artifact 一致（`stealth-<变体>-android-<abi>`，workflow L1064-1065）。
+- 隐密行为不看 apk 看代码：android 侧没有 CLI（`src/stealth.rs` 的移动端分支没有 `--stealth`），首次授权 = 首启动打开授权 + 在 App 里设固定密码；常驻与「亮屏即唤起」见 §5.1，通知小图/启动器图标见 §4。
+
+坑（都是「Windows 宿主编 android」特有的，Linux/CI 上不存在）：
+
+1. **vcpkg 的 C 库要本地 overlay triplet**：aom 的 `enable_language(ASM)` 在 Windows 上找裸 `as`，NDK 只给 clang/llvm-as ⇒ 用 `D:\xcompile\triplets\arm64-android.cmake`（钉 `CMAKE_ASM_COMPILER` 到 NDK clang）：`vcpkg install --triplet arm64-android --x-install-root=D:\vcpkg\installed --overlay-triplets=D:\xcompile\triplets`（等价 `flutter/build_android_deps.sh arm64-v8a`，产出 aom/libavcodec/libavformat/libavutil/libvpx/libyuv/libopus/libjpeg-turbo/cpu_features/ndk_compat）。脚本另跑一次 `deps-extra`：`openssl:arm64-android libsodium:arm64-android openssl:x64-windows-static libsodium:x64-windows-static`。仓库 `vcpkg.json` 不动 ⇒ CI 的依赖集不变。
+2. **vendored OpenSSL / libsodium 在这台机器上编不出来**（`openssl-src` 要 Unix make、`libsodium-sys` 要 autotools）⇒ 一律指向已编好的 vcpkg 件：`OPENSSL_DIR` + `OPENSSL_STATIC/OPENSSL_NO_VENDOR/NO_PKG_CONFIG/NO_VCPKG`、`SODIUM_LIB_DIR`。`libsodium-sys 0.2.7` 在 msvc 宿主下按 `cfg!(target_env="msvc")` 拼库名 ⇒ 目标端要 **`liblibsodium.a`**（`libsodium.a` 的拷贝，脚本自动做）。
+3. **MSVC 宿主会把交叉 triplet 里的 ELF 归档打进 rlib**：rustdesk 自己的 build script 是按宿主编的，也看到上面那些 env，rustc 会把找到的原生归档塞进 rlib ⇒ 宿主 link 挂 `error: linking with link.exe failed: exit code: 1136`（`LNK1136: 无效或损坏的文件` + 一串 `LNK2019: crypto_*`）。对策：交叉 lib 目录里同时放 **x64 COFF** 的 `libssl.lib/libcrypto.lib/libsodium.lib`（宿主取它们，目标端仍取 `.a`）。
+4. **cargo-ndk 在 Windows 生成的 `cc.exe/cxx.exe` 包装只传裸 `--target=<triple>`** ⇒ `__ANDROID_API__` 完全未定义：bionic 头把 API 门控符号全藏了，libc++ 头还在用 ⇒ oboe 报 `condition_variable.h:226:14: use of undeclared identifier 'pthread_cond_clockwait'`（Linux 上 cargo-ndk 用的是 `aarch64-linux-android21-clang++` 这种自带 API 的包装，没这问题）。对策：`CFLAGS_aarch64_linux_android` / `CXXFLAGS_...`（含大写拼法）= `-D__ANDROID_API__=21`，与 `--platform 21` 一致。
+5. **bindgen**：NDK r28 不带 `libclang.dll` ⇒ `LIBCLANG_PATH` 指 LLVM 15；libclang 不会自己算 driver 的 builtin 头目录（`stddef.h` 找不到，报在 bionic 的 `stdint.h:35`）⇒ 显式 `-resource-dir C:/PROGRA~1/LLVM/lib/clang/150~1.6`（**必须 8.3 短路径**：hwcodec 的 build.rs 补丁把这个串按空白切成 `.clang_arg()`，带空格会被切坏）；sysroot 用正斜杠（libclang 在 Windows 上吃反斜杠）。
+6. **`-Clean` 里的 `cargo clean -p X` 必须带 `--release`**：android 腿是 release 档，不带只清 debug（`Removed 0 files`）⇒ 改过 build.rs 或换过归档选择的 crate 复用旧 rlib，坑 3 修好了还报同样的 LNK1136。
+7. gradle 两处本机补丁**不入库**（CI 用 sed 干同样的事）：`flutter/android/gradle.properties`（`-Xmx3g` + repository 重试）、`flutter/android/app/build.gradle`（`signingConfig signingConfigs.release` → `debug`）。`flutter/android/local.properties`（gitignored）= `flutter.sdk=D:\\flutter\\flutter` + `sdk.dir=D:\\Android`。
+8. 品牌图：默认跑 `stealth\strip-assets.ps1`（`-KeepBranding` 跳过；工作树处于 blanked 状态时**别提交**，CI 自己有 strip 步骤）。注意 apk 的 `application-label` 仍是 `RustDesk`（`AndroidManifest.xml` 的 `android:label`），图标换白不等于名字中性化 —— 见 §7 遗留。
+9. gradle 首跑会下 maven/SDK（本机自己会 accept「SDK Platform 32」之类），日志里 Kotlin 的 `exception:` 前缀行只是插件编译告警，`Could not close incremental caches` 的 `AssertionError` 也不是失败（真正失败会有 `FAILURE: Build failed`）。CI 那侧的网络失败重试逻辑（workflow L1037-1046）本机没搬，遇 429/DNS 直接重跑 `-Only apk`。
+10. 同树不能并行：一个 worktree 只有一个 `target/` 锁 ⇒ android 与 macOS 交叉同时在 `E:\work\rustdesk` 上跑会互相等锁。并行办法 = mac 交叉用 `-Tree E:\work\rustdesk-hard`。
+
+### 6.6 macOS：本机只能做「交叉编译校验」
+
+Windows 上没有 Xcode / `xcodebuild` ⇒ **出不了 `.app`/`.dmg`**（上游 mac 腿的 `flutter build macos --release` 必须在 mac runner 上）。本机可达的最高保真度 = 把 rust 核心按 darwin 三元组编到 **链接通过**：`stealth\build-macos-cross.ps1`（已入库）。
+
+```powershell
+# 只做类型检查（含 hwcodec 的 bindgen + C++），最快
+stealth\build-macos-cross.ps1 -Tree E:\work\rustdesk-hard -Arch arm64 -Profile debug -Only check -Clean -Features 'flutter,stealth,hwcodec,unix-file-copy-paste'
+# 真链接出 dylib
+stealth\build-macos-cross.ps1 -Tree E:\work\rustdesk-hard -Arch arm64 -Only build -Features 'flutter,stealth,hwcodec,unix-file-copy-paste'
+```
+
+口径：rust **1.81.0**（= workflow 的 `MAC_RUST_VERSION`，windows/android 腿仍 1.75）、clang/linker = **LLVM 15.0.6** + `-fuse-ld=lld`、SDK = `D:\xcompile\sdk\MacOSX13.3.sdk`、C 库 = `arm64-osx` staging 目录（真头文件 + **桩归档**，生成器 `D:\xcompile\mac-stage-libs.cmd`）。zig 路线已放弃：ziglang.org 下载 ~16 KB/s、镜像全 404。
+
+本机实测（hard 树 / debug / 上述 features）：`check` = 558 crates、1m49s、exit 0；`build --lib` = 2m39s、链接出 `target/aarch64-apple-darwin/debug/liblibrustdesk.dylib` **134 722 512 B**、magic `CF FA ED FE`（= Mach-O 64 位 arm64）。**桩归档只保证「链接可解析」，不代表能跑** ⇒ 本机的 darwin 产物只用于编译/链接校验，交付的 mac 包仍取 CI 的。
+
+坑：
+
+1. **链接器必须是 `.exe`，不能是 `.cmd` 包装**：cmd.exe 命令行 8191 字符上限，而 rustc 每个 rlib 给一个参数 ⇒ 大链接行被截断，报错只剩光秃秃一行 `error: linking with ... failed: exit code: 1`（真正的 lld 诊断看不见）。用 `CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=C:\Program Files\LLVM\bin\clang.exe`，`--target` / `-isysroot` / `-fuse-ld=lld` / `-Wl,-undefined,dynamic_lookup` 全放进 `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS`（每个参数一个 `-C link-arg=`）。
+2. **`.cargo/config.toml` 里 `cfg(target_os="macos")` 表加的 `-C link-args=-sectcreate __CGPreLoginApp __cgpreloginapp /dev/null`**（rustc 会把复数 `link-args` 按空白拆成 4 个链接参数），而 `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` 与那张 cfg 表是**合并**、不是替换 ⇒ `/dev/null` 一定到得了 lld，Windows 上就是 `ld64.lld: error: cannot open /dev/null: no such file or directory`。`/dev/null` 在 Win32 里是**驱动器相对**路径（= `<cwd 所在盘>:\dev\null`，而 cargo 的 cwd 是每个 crate 自己的目录），所以脚本在 workspace 所在盘和 cargo home 所在盘各建一个空 `dev\null`（用 `ld64.lld` 单独验证过：文件存在时这条错误消失）。
+3. 自己往 rustflags 里加参数要用单数 `-C link-arg=<一个 token>`；复数 `link-args="a b c"` 会被 cargo 的空白拆分漏成 rustc 的输入文件（`multiple input filenames provided`）。
+4. 「把**宿主** cfg 当**目标** cfg」是一整类必修问题：仓库侧 `build.rs`（winres 的 `Can only compile resource file when target_env is "gnu" or "msvc"`）、`libs/clipboard/build.rs`、`libs/scrap/build.rs` 已按 `CARGO_CFG_TARGET_OS` 改好并入库；git 依赖 `machine-uid`、`hwcodec`、`keepawake-rs` 只能改 `~/.cargo/git/checkouts` 里的 checkout（副本在 `D:\xcompile\{machine-uid,hwcodec,keepawake}-build.rs`，换机要重新覆盖）。hwcodec 还多两处：bindgen 不读 `BINDGEN_EXTRA_CLANG_ARGS` ⇒ 补丁读 `RUSTDESK_XCOMPILE_CLANG_ARGS` 并逐 token `.clang_arg()`；`#[cfg(windows)]` 的 `d3d11/dxgi` 链接与 `platform/win/win.cpp` 改成按 target 分派。
+5. LLVM 15 配 NDK r28 的 libc++ 只能解析 **C** 头（C++ 报 `Libc++ only supports Clang 16 and later`）；darwin 侧没问题（SDK 的 libc++ 版本老）。android 侧 hwcodec 的五个头（`common.h`、`callback.h`、`ffmpeg_ffi.h`、`ffmpeg_ram_ffi.h`、`mux_ffi.h`）在 `-fsyntax-only`（C 模式）下全 exit 0，真 C++ 由 NDK 自己的 clang（19.0.1）编。
+6. 跑本机 cargo 前必须设 `VCPKG_ROOT`（`magnum-opus` 的 build.rs 直接 `env::var("VCPKG_ROOT").unwrap()`）。
+7. 已知无害告警：`patch for the non root package will be ignored ... libs\hbb_common\Cargo.toml`；`rustfmt.exe is not installed for toolchain 1.81.0`。
+
 ## 7. 注意 / 遗留
 
 1. **无头 CM ⇒ 只能密码连接**：没有「点接受」的 UI。`authorize` 已把 `approve-mode` 锁成 `password`；若手动改回 `click`/`both`，连接会卡在等待接受（这是已知限制，不是 bug）。
@@ -380,6 +451,7 @@ stealth-hard-portable-windows-x86_64.exe --stealth status   → 同上，被控�
 8. 本 fork 是 AGPL-3.0，fork 内没有上游授权记录；闭源商用「隐密版」需要 RustDesk 官方商业授权。
 9. **Linux / macOS 上 `--stealth` 要用 `sudo`（已安装机器）**：`--stealth status|authorize|server|pin` 已加进上游的「root CLI 走用户主 ipc」名单（`src/core_main.rs:962 is_user_main_ipc_scope_cli_command()`），所以 `sudo rustdesk --stealth authorize` 读到/写的是当前登录用户的 `<app>` 主 ipc（`/tmp/<app>-<uid>/ipc`），不是 root 自己的 `/tmp/<app>-0/ipc`。不加 `sudo` 时它读写的是当前用户自己的配置，已安装机器上服务侧看不到 ⇒ `--stealth status` 会显示未授权。Windows 不需要 `sudo`，管理员 PowerShell 即可。
 10. 隐密代码里所有 ipc 调用（读授权标记、推 option、设固定密码、取 id）都走 `src/stealth.rs::ipc()`：在独立工作线程上跑（那些 `ipc::*` 包装各自 `#[tokio::main(flavor="current_thread")]`，在已有 runtime 的线程上直接调会 panic），并且把 Linux/macOS 的 `UserMainIpcScope`（thread-local，`src/ipc.rs:119-157`）带到工作线程上，失败只记日志不炸进程。
+11. **移动端 / darwin 的品牌与形态没做满**（2026-12-11 状态）：android apk 的 `application-label` 仍是 `RustDesk`（`flutter/android/app/src/main/AndroidManifest.xml` 的 `android:label`，`aapt dump badging` 直接能看到），包名仍是 `com.carriez.flutter_hbb`；iOS 只出品牌产物（不出 `.ipa`）；macOS 的 `.app`/`.dmg` 只能在 mac runner 上出，本机只到链接校验（§6.6）。这三条都是「能做但没做」，不影响桌面版的隐密行为。
 
 ## 8. 自查
 
@@ -430,3 +502,10 @@ dir "%LOCALAPPDATA%\stealth-<变体>"                           # 首启动解�
 - **绿色版「能被连接」已验证**（`stealth\test-green-direct.ps1`，同机回环 + direct access，soft↔hard 两个方向各跑一遍，都 exit 0）：`authorize` 后 `--server` 在跑（日志注册到 `rs-ny.rustdesk.com`，`Latency 202~228 ms`）、`Direct server listening on: Some(Ok([::]:21118))`，另一端 `--stealth allow-client` 后 `--connect 127.0.0.1:21118 --password 123456` ⇒ `direct access from [::ffff:127.0.0.1]:56649` + 无头 CM `Got new connection` + `new video service: monitor0` + `new encoder: AOM(...)`。黑屏（`Failed to copy screen to Windows buffer`）是测试所在窗口站没有可复制的桌面，见坑 9。
 - **CI 三处踩坑已加固**（两个 `targets=windows` dispatch 各挂一处，另一次挂在加固本身引入的坑上）：① hard 腿 step `Patch flutter` 报 `which: no flutter` + `No such file or directory`，而上面 `Install flutter` 显示 success —— flutter-action 下载截断后自己解压失败（`mv: cannot stat 'D:\a\_temp/_unzip_temp/flutter': No such file or directory`）却不报红，SDK 根本没装 ⇒ 加 `Ensure the runner can unzip the SDK archive`、`Probe the flutter SDK after installing it`（让 retry 也能被触发）、`Check the flutter SDK is really installed`（`flutter --version`，失败点回到出事的地方）。② 新加的 `unzip -v | head -1` 在 `bash -e -o pipefail` 下被 SIGPIPE 打死（`exit 141`）⇒ `| head -1 || true`。③ soft 腿 `Smoke test the single file` 报 `'.' is not recognized...` —— `cmd /c "..."` 的引号规则（坑 4）⇒ 改 `Start-Process -RedirectStandardOutput`。单文件本身在 CI 里已出包成功（soft 腿产物 23.8 MB）。
 - **单测本机跑过**：`cargo test --lib --release --features flutter,stealth stealth` ⇒ `test result: ok. 6 passed; 0 failed`（release 档复用构建缓存，编 test 二进制 12m13s）。这一步顺带查出测试模块自己编译不过：`src/stealth.rs::tests` 用了桌面侧的 `ipc()` 却没 import（`error[E0425]` 两处）——之前从没跑过 `cargo test --lib`，所以这个错误一直藏着，现已修掉。
+
+2026-12-11 更新（本机 Android + macOS 交叉，见 §6.5 / §6.6）：
+
+- **本机 Android 编译跑通**（soft / arm64-v8a / debug 签名 / `flutter,hwcodec,stealth`，`stealth\build-android.ps1`）：rust 腿 9m16s ⇒ `librustdesk.so` 38 676 696 B（+ `libc++_shared.so`）→ jniLibs；apk 腿 ⇒ `build\out\stealth-soft-android-arm64-v8a.apk` **30 665 114 B**、sha256 `C850AD8C7E7AD2EB1C42D542254CF840258CCB16CF8B641C7CB0D3A5B37DA2A0`；`aapt dump badging` 复核 `com.carriez.flutter_hbb` / `1.5.5(2073)` / minSdk 22 / targetSdk 36 / `native-code: arm64-v8a`，四个 `.so` 都在包里。**CI 的 android 腿没有在新 sha 上复跑**（本月 Actions 额度已超：12 257.8 核心分钟 / 免费 2 000），本机跑法与工作流 L906-1065 同序，全部本机偏差写在 §6.5 坑 1-4（vcpkg 代替 vendored openssl/libsodium、x64 COFF 同目录件、`-D__ANDROID_API__=21`、overlay triplet 钉 `CMAKE_ASM_COMPILER`）。
+- **macOS 交叉到「链接通过」**（hard 树，rust 1.81 + LLVM 15 + MacOSX13.3.sdk）：`check` 558 crates / 1m49s / exit 0；`build --lib` 链接出 `target/aarch64-apple-darwin/debug/liblibrustdesk.dylib` **134 722 512 B**、magic `CF FA ED FE`（Mach-O 64 位 arm64）。C 库（ffmpeg/openssl）是**桩归档** ⇒ 这只证明 darwin 代码路径（含 hwcodec 的 bindgen 与 C++）和链接可解析，不代表能跑；正式 mac 包仍取 CI 产物。
+- **交叉必修的「宿主 cfg 当目标 cfg」已入库**：`build.rs`、`libs/clipboard/build.rs`、`libs/scrap/build.rs` 按 `CARGO_CFG_TARGET_OS` 分派（soft `79b3693` / hard `42cb9f3`，同一 commit）；两个本机脚本入库（`8f532ba` / `416bd2e`）；darwin 链接器与 `/dev/null` 修复入库（`f62af72` / `0863483`）。cargo git 依赖（`machine-uid`、`hwcodec`、`keepawake-rs`）的同类修改只能落在 `~/.cargo/git/checkouts`，**不入库**，副本在 `D:\xcompile\*-build.rs`。
+- **仍未做**：iOS 腿（本机无 Xcode，CI 两次被队列取消）、`targets=all` 在新 sha 上复绿（android/mac/linux/ios 腿都未在新 sha 上跑过 CI）、「装服务 + `--stealth authorize` ⇒ 重启后免登录可被连」的真机行为。
