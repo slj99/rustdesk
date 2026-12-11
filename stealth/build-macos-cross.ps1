@@ -126,18 +126,31 @@ $archUp = if ($Arch -eq 'arm64') { 'AARCH64' } else { 'X86_64' }
 Set-Item -Path "Env:CARGO_TARGET_${archUp}_APPLE_DARWIN_LINKER" -Value 'C:\Program Files\LLVM\bin\clang.exe'
 # .cargo/config.toml adds, for cfg(target_os="macos"):
 #   -C link-args=-sectcreate __CGPreLoginApp __cgpreloginapp /dev/null
-# That is a *macOS* path; the Windows linker cannot open /dev/null. CARGO_TARGET_*_RUSTFLAGS
-# replaces the config-table rustflags, so repeat them here with a real empty file instead.
-$empty = 'D:\xcompile\empty.bin'
-if (-not (Test-Path $empty)) { Set-Content -Path $empty -Value '' -Encoding ASCII }
+# (rustc DOES whitespace-split the plural `link-args`, so this becomes four real linker args.)
+# CARGO_TARGET_<TRIPLE>_RUSTFLAGS does not replace that table -- cargo joins the cfg-table
+# rustflags with the target ones -- so the literal `/dev/null` always reaches ld64.lld, which on
+# Windows fails with   error: cannot open /dev/null: no such file or directory
+# `/dev/null` is a drive-relative Win32 path: it resolves to <cwd drive>:\dev\null. Cargo runs
+# rustc with the crate's own directory as cwd, so the drives that need it are the one the
+# workspace lives on and the one the cargo registry/git checkouts live on. Creating an empty
+# <drive>:\dev\null satisfies it without touching a tracked file (verified against ld64.lld).
+$drives = @(([IO.Path]::GetPathRoot($Tree)), 'C:\') | Select-Object -Unique
+foreach ($root in $drives) {
+    $dn = Join-Path (Join-Path $root 'dev') 'null'
+    if (-not (Test-Path $dn)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $dn) | Out-Null
+        [IO.File]::WriteAllText($dn, '')
+        "  /dev/null  : created $dn"
+    }
+}
 # NOTE: cargo whitespace-splits env rustflags, so the array form's single element
 # "link-args=-sectcreate a b c" would leak "a", "b" and "c" to rustc as *input files*
 # ("multiple input filenames provided (first two filenames are '-' and __CGPreLoginApp)").
-# Repeat `-C link-arg=<one token>` instead; rustc accumulates them.
+# Repeat `-C link-arg=<one token>` instead; rustc accumulates them. The -sectcreate section
+# itself comes from the config table above, so it is not repeated here.
 Set-Item -Path "Env:CARGO_TARGET_${archUp}_APPLE_DARWIN_RUSTFLAGS" `
     -Value ("-C link-arg=--target=$triple -C link-arg=-isysroot -C link-arg=$($sdk.Replace('\','/')) " +
-           "-C link-arg=-fuse-ld=lld -C link-arg=-Wl,-undefined,dynamic_lookup " +
-           "-C link-arg=-sectcreate -C link-arg=__CGPreLoginApp -C link-arg=__cgpreloginapp -C link-arg=$empty")
+           "-C link-arg=-fuse-ld=lld -C link-arg=-Wl,-undefined,dynamic_lookup")
 $env:CARGO_NET_RETRY = '5'
 
 $log = Join-Path $Tree 'build\logs'
@@ -151,7 +164,7 @@ $flag = if ($Profile -eq 'release') { '--release' } else { '' }
 "wrapper cc  : " + (Get-Content 'D:\xcompile\cc-arm64-apple.cmd' | Select-Object -Last 1)
 "sdk         : $sdk  include=$(Test-Path "$sdk\usr\include")  frameworks=$(Test-Path "$sdk\System\Library\Frameworks")"
 "vcpkg stage : $env:VCPKG_INSTALLED_ROOT\$triplet\include  headers=$((Get-ChildItem "$env:VCPKG_INSTALLED_ROOT\$triplet\include" -Recurse -File -EA SilentlyContinue | Measure-Object).Count)"
-"linker env  : CARGO_TARGET_*_APPLE_DARWIN_LINKER=D:\xcompile\ld-arm64-apple.cmd"
+"linker env  : CARGO_TARGET_${archUp}_APPLE_DARWIN_LINKER=C:\Program Files\LLVM\bin\clang.exe  rustflags=$(Get-Item Env:CARGO_TARGET_${archUp}_APPLE_DARWIN_RUSTFLAGS).Value"
 
 $step = "macos-cross-$Only-$Arch-$Profile-$stamp.log"
 Push-Location $Tree
