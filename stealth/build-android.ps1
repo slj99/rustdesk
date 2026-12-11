@@ -1,0 +1,328 @@
+#requires -Version 5
+<#
+Builds a stealth Android client (apk) on this Windows box -- the same two stages the CI
+android job uses, only local:
+
+  1. vcpkg C libraries for the ABI        flutter/build_android_deps.sh <abi>
+  2. the rust core as a cdylib .so        flutter/ndk_<abi>.sh  (cargo ndk, release)
+     -> staged into flutter/android/app/src/main/jniLibs/<abi>/ together with the NDK's
+        libc++_shared.so, which the .so needs at runtime
+  3. the Flutter apk                      flutter build apk --release --target-platform ...
+                                          --split-per-abi
+
+Everything is aligned with .github/workflows/stealth-build.yml's android job:
+NDK r28c, cargo-ndk 3.1.2, rust 1.75, flutter 3.24.5, --platform 21, debug signing.
+
+Prerequisites (see stealth/README.md, "Local Android build"):
+  Android SDK (platform-tools, platforms;android-36, build-tools;36.0.0), NDK r28c,
+  JDK 17, flutter 3.24.5, cargo-ndk 3.1.2, vcpkg, rust 1.75 + the android targets.
+  Paths are read from the environment; the defaults below are what this box uses.
+
+  powershell -ExecutionPolicy Bypass -File stealth\build-android.ps1
+  powershell -ExecutionPolicy Bypass -File stealth\build-android.ps1 -Only deps
+  powershell -ExecutionPolicy Bypass -File stealth\build-android.ps1 -Abi x86_64
+  powershell -ExecutionPolicy Bypass -File stealth\build-android.ps1 -Server rs.example.com -Key "PUBKEY==" -Api https://api.example.com -Relay 1.2.3.4:21117
+
+Output: build\out\stealth-<variant>-android-<abi>.apk  (also left where flutter put it)
+#>
+param(
+    [ValidateSet('arm64-v8a', 'armeabi-v7a', 'x86_64')][string]$Abi = 'arm64-v8a',
+    [ValidateSet('all', 'deps', 'lib', 'apk')][string]$Only = 'all',
+    [string]$Tree = 'E:\work\rustdesk',
+    # extra cargo features; the `stealth` feature itself is always added
+    [string]$Features = '',
+    [switch]$KeepBranding,
+    # drop cached build-script binaries / rlibs of the crates whose build.rs or native-library
+    # selection we change locally (see the clean step in stage 2)
+    [switch]$Clean,
+    [string]$Server = '',
+    [string]$Key = '',
+    [string]$Api = '',
+    [string]$Relay = '',
+    [switch]$SkipGradlePatch
+)
+$ErrorActionPreference = 'Stop'
+
+# ---- matrix, identical to the workflow's android job (triplet = build_android_deps.sh) --
+$matrix = @{
+    'arm64-v8a'   = @{ target = 'aarch64-linux-android';    ndklib = 'aarch64-linux-android';  ctriple = 'aarch64-linux-android21';    lib = 'flutter/ndk_arm64.sh'; platform = 'android-arm64'; triplet = 'arm64-android' }
+    'armeabi-v7a' = @{ target = 'armv7-linux-androideabi';  ndklib = 'arm-linux-androideabi';  ctriple = 'armv7a-linux-androideabi21'; lib = 'flutter/ndk_arm.sh';   platform = 'android-arm';   triplet = 'arm-neon-android' }
+    'x86_64'      = @{ target = 'x86_64-linux-android';     ndklib = 'x86_64-linux-android';   ctriple = 'x86_64-linux-android21';     lib = 'flutter/ndk_x64.sh';   platform = 'android-x64';   triplet = 'x6-android' }
+}
+$m = $matrix[$Abi]
+
+# ---- tool locations (environment wins) -------------------------------------------------
+function EnvOr([string]$name, [string]$fallback) {
+    $v = (Get-Item -Path "Env:$name" -EA SilentlyContinue).Value
+    if ($v) { return $v }
+    if (Test-Path $fallback) { return $fallback }
+    return ''
+}
+$java    = EnvOr 'JAVA_HOME'       'D:\java\jdk-17.0.13+11'
+$sdk     = EnvOr 'ANDROID_HOME'    'D:\Android'
+$ndk     = EnvOr 'ANDROID_NDK_HOME' 'D:\Android\ndk\android-ndk-r28c'
+$flutter = EnvOr 'FLUTTER_ROOT'    'D:\flutter\flutter'
+$vcpkg   = EnvOr 'VCPKG_ROOT'      'D:\vcpkg'
+$bash    = 'C:\Program Files\Git\bin\bash.exe'
+
+$missing = @()
+foreach ($p in @(@('JAVA_HOME', $java, "$java\bin\javac.exe"),
+                 @('ANDROID_HOME', $sdk, "$sdk\platforms\android-36\android.jar"),
+                 @('ANDROID_NDK_HOME', $ndk, "$ndk\ndk-build.cmd"),
+                 @('FLUTTER_ROOT', $flutter, "$flutter\bin\flutter.bat"),
+                 @('VCPKG_ROOT', $vcpkg, "$vcpkg\vcpkg.exe"),
+                 @('bash', $bash, $bash))) {
+    if (-not (Test-Path $p[2])) { $missing += ($p[0] + ' -> ' + $p[2]) }
+}
+if ($missing) { throw "missing prerequisite(s):`n  " + ($missing -join "`n  ") }
+
+foreach ($n in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'FLUTTER_ROOT', 'VCPKG_ROOT') {
+    $val = switch ($n) {
+        'JAVA_HOME' { $java } 'ANDROID_HOME' { $sdk } 'ANDROID_SDK_ROOT' { $sdk }
+        'ANDROID_NDK_HOME' { $ndk } 'ANDROID_NDK_ROOT' { $ndk } 'FLUTTER_ROOT' { $flutter }
+        default { $vcpkg }
+    }
+    Set-Item -Path "Env:$n" -Value $val
+}
+# Where vcpkg puts this ABI's cross-built C libraries (headers + archives).
+$tripletDir = Join-Path $vcpkg "installed\$($m.triplet)"
+
+$env:RUSTUP_TOOLCHAIN = '1.75.0'      # = the workflow's RUST_VERSION for the android leg
+$env:CARGO_NET_RETRY = '5'
+$env:CARGO_HTTP_MULTIPLEXING = 'false'
+$env:PATH = "$java\bin;$sdk\platform-tools;$flutter\bin;$ndk;$env:PATH"
+
+# Windows-host cargo-ndk quirk: on Linux cargo-ndk points CC/CXX at the NDK's per-API wrappers
+# (aarch64-linux-android21-clang++), which bake in `--target=<triple><api>`. On Windows it
+# generates its own cc.exe/cxx.exe shims and cc-rs only passes a bare `--target=<triple>`, so
+# clang defines NO __ANDROID_API__ at all. The bionic headers then hide every API-gated symbol
+# while libc++ headers still use them, e.g. compiling oboe fails with
+#   .../sysroot/usr/include/c++/v1/__condition_variable/condition_variable.h:226:14: error:
+#   use of undeclared identifier 'pthread_cond_clockwait'
+# Pin the API level to the same value cargo-ndk is asked for (--platform 21).
+$api = '21'
+$apiFlag = "-D__ANDROID_API__=$api"
+$targUnd = $m.target.Replace('-', '_')
+foreach ($n in "CFLAGS_$targUnd", "CXXFLAGS_$targUnd", "CFLAGS_$($targUnd.ToUpper())", "CXXFLAGS_$($targUnd.ToUpper())") {
+    Set-Item -Path "Env:$n" -Value $apiFlag
+}
+"api level    : __ANDROID_API__=$api (cc/cxx flags, matches cargo-ndk --platform $api)"
+
+# bindgen (hwcodec, scrap): NDK r28 ships no libclang.dll any more, so libclang comes from the
+# LLVM install on PATH. libclang defaults to the HOST triple, which makes it fail on the very
+# first system header (common.h:4: 'stdint.h' file not found). Spell out the android target,
+# the NDK sysroot and the API level. Paths must use forward slashes: libclang on Windows does
+# not accept backslash-separated paths.
+$llvmBin = ''
+foreach ($c in 'C:\Program Files\LLVM\bin', 'C:\PROGRA~1\LLVM\bin') {
+    if (Test-Path (Join-Path $c 'libclang.dll')) { $llvmBin = $c; break }
+}
+if (-not $llvmBin) { throw "libclang.dll not found: hwcodec/scrap bindgen needs an LLVM install (NDK r28 has none)" }
+Set-Item -Path Env:LIBCLANG_PATH -Value $llvmBin
+$sysroot = "$ndk\toolchains\llvm\prebuilt\windows-x86_64\sysroot".Replace('\', '/')
+# libclang does not compute the driver's builtin-header (-resource-dir) path reliably, and the
+# clang builtin headers (stddef.h, stdbool.h, ...) are what bionic's own headers include. Point
+# at them explicitly, in 8.3 form: the value must not contain spaces, because hwcodec's patched
+# build.rs feeds this string to bindgen whitespace-split as individual .clang_arg() tokens.
+$llvmVer = (Get-ChildItem (Join-Path $llvmBin '..\lib\clang') -Directory -EA SilentlyContinue |
+    Sort-Object Name | Select-Object -Last 1).Name
+if (-not $llvmVer) { throw "clang builtin headers not found under $llvmBin\..\lib\clang" }
+$resRaw = Join-Path (Join-Path $llvmBin '..\lib\clang') $llvmVer
+if (-not (Test-Path (Join-Path $resRaw 'include\stddef.h'))) { throw "stddef.h missing under $resRaw\include" }
+$resDir = ((& cmd.exe /c "for %A in (`"$resRaw`") do @echo %~sA") -join '').Trim().Replace('\', '/')
+$clangargs = "--target=$($m.ctriple) --sysroot=$sysroot -resource-dir $resDir -D__ANDROID_API__=$api"
+$vinc = Join-Path $vcpkg "installed\$($m.triplet)\include"
+if (Test-Path $vinc) { $clangargs += " -I $($vinc.Replace('\', '/'))" }
+foreach ($n in "BINDGEN_EXTRA_CLANG_ARGS", "BINDGEN_EXTRA_CLANG_ARGS_$($m.target)", "BINDGEN_EXTRA_CLANG_ARGS_$($m.target.Replace('-', '_'))") {
+    Set-Item -Path "Env:$n" -Value $clangargs
+}
+# hwcodec's own bindgen call ignores those env vars; its checkout build.rs was patched to read
+# RUSTDESK_XCOMPILE_CLANG_ARGS and pass every token as .clang_arg() (copy at D:\xcompile\hwcodec-build.rs)
+$env:RUSTDESK_XCOMPILE_CLANG_ARGS = $clangargs
+"bindgen      : $llvmBin  [$clangargs]"
+
+# Windows-host build-script trap: the same env vars below are seen by the build scripts that
+# cargo compiles *for the host* (rustdesk's own build.rs links libsodiumoxide/openssl-sys).
+# For an MSVC host rustc bundles the native static archives a sys crate points at straight into
+# the rlib, so pointing OPENSSL_DIR / SODIUM_LIB_DIR at an arm64 ELF archive embeds an ELF
+# member into a COFF link ->
+#   error: linking with `link.exe` failed: exit code: 1136 (LNK1136: invalid or corrupt file)
+#   (the 1107 seen on the darwin leg is the same thing with a Mach-O member)
+# Fix: keep the cross archives (lib<name>.a, used by the target link) but also drop the x64
+# Windows COFF import/static libraries of the same base names next to them, so the host link
+# resolves against those:
+#   vcpkg install libsodium:x64-windows-static openssl:x64-windows-static
+$hostTriplet = Join-Path $vcpkg 'installed\x64-windows-static\lib'
+if ($Only -in @('all', 'lib')) {
+    foreach ($lib in 'libssl.lib', 'libcrypto.lib', 'libsodium.lib') {
+        $srcLib = Join-Path $hostTriplet $lib
+        $dstLib = Join-Path (Join-Path $tripletDir 'lib') $lib
+        if ((Test-Path $srcLib) -and -not (Test-Path $dstLib)) { Copy-Item $srcLib $dstLib }
+        if (-not (Test-Path $dstLib)) {
+            throw "$lib missing in $tripletDir\lib -- the host build-script link needs it (see the comment above): run  vcpkg install $($lib -replace '\.lib$', ':x64-windows-static')"
+        }
+    }
+    "  host libs : $hostTriplet (COFF copies staged into the cross triplet lib dir)"
+}
+
+# OpenSSL: the CI android leg compiles it from source (openssl-sys `vendored` / openssl-src),
+# which on a Windows host wants perl, a Unix `make` AND a `<target>-cc` program prefix -- none
+# of which the NDK/this box provide on PATH. So point openssl-sys at the vcpkg build:
+#   vcpkg install openssl:arm64-android --triplet arm64-android --overlay-triplets=...
+# (run from the vcpkg root, so the repo's vcpkg.json manifest is not involved and the CI
+# dependency set stays untouched).
+$opensslTriplet = $tripletDir
+if (Test-Path (Join-Path $opensslTriplet 'lib\libssl.a')) {
+    $env:OPENSSL_DIR = $opensslTriplet
+    $env:OPENSSL_STATIC = '1'
+    $env:OPENSSL_NO_VENDOR = '1'
+    $env:OPENSSL_NO_PKG_CONFIG = '1'
+    $env:OPENSSL_NO_VCPKG = '1'
+    "  openssl    : $opensslTriplet (vcpkg, static)"
+}
+else {
+    "  openssl    : vendored build (needs perl + make + a compiler prefix; CI's route)"
+}
+
+# libsodium: same story, libsodium-sys' fallback compiles it from source (a Unix configure).
+# Point it at the vcpkg archive instead:
+#   vcpkg install libsodium:arm64-android --triplet arm64-android --overlay-triplets=...
+# Note the doubled file name: libsodium-sys chooses the library *name* with a HOST cfg
+# (cfg!(target_env = "msvc") -> "libsodium"), so from a Windows host rustc asks the target
+# linker for `liblibsodium.a` while the archive vcpkg builds is `libsodium.a`.
+if (Test-Path (Join-Path $opensslTriplet 'lib\libsodium.a')) {
+    if (-not (Test-Path (Join-Path $opensslTriplet 'lib\liblibsodium.a'))) {
+        Copy-Item (Join-Path $opensslTriplet 'lib\libsodium.a') (Join-Path $opensslTriplet 'lib\liblibsodium.a')
+    }
+    $env:SODIUM_LIB_DIR = Join-Path $opensslTriplet 'lib'
+    "  libsodium  : $env:SODIUM_LIB_DIR (vcpkg, static)"
+}
+
+# ---- variant (soft / hard) and the stealth feature set ---------------------------------
+Push-Location $Tree
+$branch = (& git rev-parse --abbrev-ref HEAD 2>$null) -join ''
+$variant = if ($branch -eq 'stealth-hard') { 'hard' } else { 'soft' }
+if (-not $KeepBranding) {
+    & (Join-Path $Tree 'stealth\strip-assets.ps1') | Out-Null
+}
+$env:RUSTDESK_CARGO_EXTRA_FEATURES = 'stealth'
+foreach ($pair in @(@('RUSTDESK_STEALTH_SERVER', $Server), @('RUSTDESK_STEALTH_KEY', $Key),
+                    @('RUSTDESK_STEALTH_API', $Api), @('RUSTDESK_STEALTH_RELAY', $Relay))) {
+    if ($pair[1]) { Set-Item -Path "Env:$($pair[0])" -Value $pair[1] }
+}
+
+$logdir = Join-Path $Tree 'build\logs'
+New-Item -ItemType Directory -Force -Path $logdir | Out-Null
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+function Step([string]$name, [string]$cmd) {
+    $log = Join-Path $logdir "android-$name-$Abi-$stamp.log"
+    "  -> $name"
+    & cmd.exe /c "$cmd > `"$log`" 2>&1" | Out-Null
+    $code = $LASTEXITCODE
+    "     exit=$code  log=$log"
+    if ($code -ne 0) {
+        Get-Content $log | Select-String -Pattern '^error|error\[|error:|fatal|FAILED|failed with' |
+            Select-Object -First 20 | ForEach-Object { "     | " + $_.Line }
+        throw "$name failed (exit $code)"
+    }
+    return $log
+}
+
+"variant      : $variant  (branch $branch)"
+"abi          : $Abi  target=$($m.target)  platform=$($m.platform)"
+"toolchain    : rust " + ((& "$env:USERPROFILE\.cargo\bin\rustc.exe" --version) -join ' ') +
+              "  flutter " + ((& "$flutter\bin\flutter.bat" --version 2>&1 | Select-Object -First 1))
+"sdk/ndk      : $sdk / $ndk"
+"vcpkg        : $vcpkg"
+
+# ---- 1. vcpkg C libraries (aom, libvpx, opus, libyuv, ffmpeg, ...) for this ABI ---------
+if ($Only -in @('all', 'deps')) {
+    $triplet = $m.triplet
+    # On a Windows host the assembler problem below needs the local triplet copy; when it is
+    # not present (e.g. a Linux host) use upstream's script unchanged.
+    $overlayDir = 'D:\xcompile\triplets'
+    if (Test-Path (Join-Path $overlayDir "$triplet.cmake")) {
+        # Same command build_android_deps.sh runs, plus --overlay-triplets: aom's
+        # enable_language(ASM) makes CMake look for a bare `as` on PATH, and the NDK ships
+        # clang/llvm-as only. The local triplet pins CMAKE_ASM_COMPILER to the NDK clang.
+        [void](Step 'deps' "$vcpkg\vcpkg.exe install --triplet $triplet --x-install-root=$vcpkg\installed --overlay-triplets=$overlayDir")
+        # Local-only extras, run from the vcpkg root (classic mode, so the repo manifest is not
+        # consulted and the CI dependency set stays as it is): the ports the rust build would
+        # otherwise compile from source itself (openssl, libsodium), plus the x64-windows-static
+        # COFF copies the host build-script link needs.
+        Push-Location $vcpkg
+        [void](Step 'deps-extra' "vcpkg.exe install openssl:$triplet libsodium:$triplet openssl:x64-windows-static libsodium:x64-windows-static --overlay-triplets=$overlayDir")
+        Pop-Location
+    }
+    else {
+        [void](Step 'deps' "call `"$bash`" -c ""cd '$($Tree.Replace('\','/'))' && ./flutter/build_android_deps.sh $Abi""")
+    }
+    $inc = Join-Path $tripletDir 'include'
+    "  vcpkg stage: $inc  files=$((Get-ChildItem $inc -Recurse -File -EA SilentlyContinue | Measure-Object).Count)"
+}
+
+# ---- 2. the rust core, then stage the .so where the android build picks it up ----------
+if ($Only -in @('all', 'lib')) {
+    if ($Clean) {
+        # cargo caches build-script binaries and the rlibs they produce; the crates whose build.rs
+        # we patch inside ~/.cargo/git/checkouts, and whose native-archive selection changes with
+        # the env above, can otherwise keep a stale (or ELF-contaminated) artifact.
+        foreach ($p in 'keepawake', 'hwcodec', 'machine-uid', 'scrap', 'clipboard', 'libsodium-sys', 'openssl-sys', 'magnum-opus', 'kcp-sys', 'rustdesk') {
+            # NOTE the --release: `cargo clean -p x` only touches the debug profile unless told
+            # otherwise, and the android leg builds with --release (cargo ndk ... release).
+            & cmd.exe /c "cargo clean -p $p --release >nul 2>&1" | Out-Null
+            "  cleaned -p $p --release (exit=$LASTEXITCODE)"
+        }
+    }
+    [void](Step 'lib' "call `"$bash`" -c ""cd '$($Tree.Replace('\','/'))' && ./$($m.lib)""")
+    $so = Join-Path $Tree "target\$($m.target)\release\liblibrustdesk.so"
+    if (-not (Test-Path $so)) { throw "cargo ndk finished but $so is missing" }
+    $jni = Join-Path $Tree "flutter\android\app\src\main\jniLibs\$Abi"
+    New-Item -ItemType Directory -Force -Path $jni | Out-Null
+    Copy-Item -Force $so (Join-Path $jni 'librustdesk.so')
+    $cxx = Join-Path $ndk "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\$($m.ndklib)\libc++_shared.so"
+    if (-not (Test-Path $cxx)) { throw "NDK libc++_shared.so not found: $cxx" }
+    Copy-Item -Force $cxx $jni
+    Get-ChildItem $jni | ForEach-Object { "  jniLibs: " + $_.Name + "  " + $_.Length + " B" }
+}
+
+# ---- 3. gradle settings + apk ----------------------------------------------------------
+if ($Only -in @('all', 'apk')) {
+    if (-not $SkipGradlePatch) {
+        # same three edits as the workflow's android leg: bigger gradle heap, debug signing
+        # (sideload without a keystore) and repository download retries.
+        $p = Join-Path $Tree 'flutter\android\gradle.properties'
+        $t = Get-Content $p
+        $t = $t -replace 'org\.gradle\.jvmargs=-Xmx1024M', 'org.gradle.jvmargs=-Xmx3g'
+        if ($t -notmatch 'systemProp\.org\.gradle\.internal\.repository\.max\.retries') {
+            $t += @(
+                'systemProp.org.gradle.internal.http.connectionTimeout=120000',
+                'systemProp.org.gradle.internal.http.readTimeout=120000',
+                'systemProp.org.gradle.internal.repository.max.tentatives=5',
+                'systemProp.org.gradle.internal.repository.max.retries=5',
+                'systemProp.org.gradle.internal.repository.initial.backoff=1000'
+            )
+        }
+        Set-Content -Path $p -Value $t -Encoding ASCII
+        $g = Join-Path $Tree 'flutter\android\app\build.gradle'
+        Set-Content -Path $g -Value ((Get-Content $g) -replace 'signingConfigs\.release', 'signingConfigs.debug') -Encoding ASCII
+        "  gradle: heap + debug signing + download retries patched"
+    }
+    Push-Location (Join-Path $Tree 'flutter')
+    [void](Step 'pubget' "call `"$flutter\bin\flutter.bat`" pub get --enforce-lockfile")
+    [void](Step 'apk' "call `"$flutter\bin\flutter.bat`" build apk --release --target-platform $($m.platform) --split-per-abi")
+    Pop-Location
+
+    $apk = Join-Path $Tree "flutter\build\app\outputs\flutter-apk\app-$Abi-release.apk"
+    if (-not (Test-Path $apk)) { throw "flutter build apk finished but $apk is missing" }
+    $outDir = Join-Path $Tree 'build\out'
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+    $dst = Join-Path $outDir "stealth-$variant-android-$Abi.apk"
+    Copy-Item -Force $apk $dst
+    $sha = (Get-FileHash $dst -Algorithm SHA256).Hash
+    Get-Item $dst | ForEach-Object {
+        "  artifact: " + $_.FullName
+        "            " + $_.Length + " B  sha256=$sha"
+    }
+}
+Pop-Location

@@ -31,6 +31,10 @@ param(
     [ValidateSet('arm64', 'x64')][string]$Arch = 'arm64',
     [ValidateSet('debug', 'release')][string]$Profile = 'debug',
     [ValidateSet('check', 'build')][string]$Only = 'check',
+    # drop the cached build-script binaries of the crates whose build.rs we patch by hand
+    # (git checkouts under ~/.cargo/git are not mtime-tracked the way path deps are, so an
+    # edited build.rs can otherwise stay invisible to cargo)
+    [switch]$Clean,
     [string]$Tree = 'E:\work\rustdesk',
     [string]$Features = 'flutter,stealth',
     [string]$Toolchain = '1.81.0'
@@ -52,6 +56,27 @@ $env:VCPKG_TARGET_TRIPLET = $triplet
 # sodium" at link time. SODIUM_LIB_DIR overrides that branch; the archive there is a stub
 # (make-stub-libs.ps1), so sodium symbols stay undefined in the dylib via dynamic_lookup.
 $env:SODIUM_LIB_DIR = "$env:VCPKG_INSTALLED_ROOT\$triplet\lib"
+# OpenSSL: the vendored openssl-src build (CI's route on macOS) needs perl + a Unix make +
+# cross-prefix compilers, none of which exist for a darwin target on this Windows host, so
+# openssl-sys is pointed at the staged triplet dir instead (real arch-neutral headers, and for
+# the archives see D:\xcompile\mac-stage-libs.cmd).
+$env:OPENSSL_DIR = "$env:VCPKG_INSTALLED_ROOT\$triplet"
+$env:OPENSSL_STATIC = '1'
+$env:OPENSSL_NO_VENDOR = '1'
+$env:OPENSSL_NO_PKG_CONFIG = '1'
+$env:OPENSSL_NO_VCPKG = '1'
+# Same trap as the android script documents: the host build scripts rustdesk links against also
+# see these variables, and rustc bundles the native archives it finds into the rlib. If only
+# Mach-O/ELF .a files are in there, the MSVC link of the build script dies with
+#   error: linking with `link.exe` failed: exit code: 1107 (LNK1107/LNK1136: invalid or corrupt file)
+# The x64-windows-static COFF libraries with the same base names are staged next to them for that.
+$hostTriplet = "$env:VCPKG_INSTALLED_ROOT\x64-windows-static\lib"
+foreach ($lib in 'libssl.lib', 'libcrypto.lib', 'libsodium.lib') {
+    if (-not (Test-Path "$env:VCPKG_INSTALLED_ROOT\$triplet\lib\$lib")) {
+        if (Test-Path "$hostTriplet\$lib") { Copy-Item "$hostTriplet\$lib" "$env:VCPKG_INSTALLED_ROOT\$triplet\lib\" }
+        else { throw "$lib missing: the host build-script link needs it, run  vcpkg install $($lib -replace '\.lib$','')`:x64-windows-static" }
+    }
+}
 
 # cc-rs / cmake pick these up per target; both the dashed and underscore spelling are set
 # because the cc crate prefers target-dashed names while older versions read underscores.
@@ -68,24 +93,51 @@ foreach ($base in 'AR', 'RANLIB', 'NM', 'STRIP', 'OBJCOPY') {
         foreach ($n in "$base`_$target", "$base`_$utarget") { Set-Item -Path "Env:$n" -Value $exe }
     }
 }
-# bindgen in scrap / hwcodec / magnum-opus parses C headers through libclang; without the
-# SDK it resolves stdint/stdlib against the host MSVC headers and dies. Note the spelling:
-# bindgen 0.59's arg splitter wants `-isysroot <sdk>` (the `--sysroot=<sdk>` form was
-# ignored by libclang for a darwin target and gave "stdint.h file not found").
+# bindgen in scrap / hwcodec / coreaudio-sys / magnum-opus parses C headers through libclang.
+# Two non-obvious requirements, both learned from clang's own "-v" include dump:
+#  * the sysroot path MUST use forward slashes: libclang eats the backslashes of a Windows
+#    path ("-isysroot D:\xcompile\..." became "D:xcompilesdkMacOSX13.3.sdk", so headers from
+#    the SDK and its .framework dirs silently vanished),
+#  * the clang builtin include dir must be given explicitly: libclang loaded from
+#    "C:\Program Files\LLVM\bin" resolves it as the RELATIVE "lib\clang\15.0.6\include",
+#    which does not exist -> <stdint.h>/<stdbool.h> not found. The 8.3 short path is used so
+#    bindgen's whitespace splitting still works.
 $env:LIBCLANG_PATH = $llvm
-$clangargs = "--target=$triple -isysroot $sdk"
+$sdkFwd = $sdk.Replace('\', '/')
+$llvmRoot = Split-Path -Parent $llvm
+$llvmVer = (Get-ChildItem "$llvmRoot\lib\clang" -Directory -EA SilentlyContinue | Sort-Object Name | Select-Object -Last 1).Name
+$resDir = "C:/PROGRA~1/LLVM/lib/clang/$llvmVer"
+if (-not $llvmVer -or -not (Test-Path "$resDir/include/stdbool.h")) { "  WARNING: clang builtin headers not found under $llvmRoot\lib\clang" }
+$clangargs = "--target=$triple -isysroot $sdkFwd -resource-dir $resDir"
 foreach ($n in "BINDGEN_EXTRA_CLANG_ARGS", "BINDGEN_EXTRA_CLANG_ARGS_$utarget", "BINDGEN_EXTRA_CLANG_ARGS_$target") {
     Set-Item -Path "Env:$n" -Value $clangargs
 }
-# hwcodec (git dep) ignores BINDGEN_EXTRA_CLANG_ARGS: its checkout build.rs was patched to
-# read RUSTDESK_XCOMPILE_CLANG_ARGS and feed it to bindgen as .clang_arg() (see
-# D:\xcompile\hwcodec-build.rs). Without it libclang resolves <stdint.h> on the host.
+# hwcodec's checkout build.rs was patched to read RUSTDESK_XCOMPILE_CLANG_ARGS and feed it to
+# bindgen as .clang_arg() (see D:\xcompile\hwcodec-build.rs) instead of relying on the env var.
 $env:RUSTDESK_XCOMPILE_CLANG_ARGS = $clangargs
 # some cc-rs versions only look up bare `ar`/`ranlib` on PATH -> llvm-ar/llvm-ranlib copies
 $env:PATH = "D:\xcompile\bin;$env:PATH"
 $env:MACOSX_DEPLOYMENT_TARGET = if ($Arch -eq 'arm64') { '11.0' } else { '10.12' }
 $archUp = if ($Arch -eq 'arm64') { 'AARCH64' } else { 'X86_64' }
-Set-Item -Path "Env:CARGO_TARGET_${archUp}_APPLE_DARWIN_LINKER" -Value 'D:\xcompile\ld-arm64-apple.cmd'
+# The darwin linker is the clang driver, given to rustc as a plain .exe: a .cmd wrapper breaks
+# on big link invocations (cargo passes one argument per rlib -> cmd.exe truncates at 8191
+# characters and the link fails with a bare "exit code: 1" and no message). The --target /
+# -isysroot / -fuse-ld flags therefore come in as -C link-arg below, not baked into a wrapper.
+Set-Item -Path "Env:CARGO_TARGET_${archUp}_APPLE_DARWIN_LINKER" -Value 'C:\Program Files\LLVM\bin\clang.exe'
+# .cargo/config.toml adds, for cfg(target_os="macos"):
+#   -C link-args=-sectcreate __CGPreLoginApp __cgpreloginapp /dev/null
+# That is a *macOS* path; the Windows linker cannot open /dev/null. CARGO_TARGET_*_RUSTFLAGS
+# replaces the config-table rustflags, so repeat them here with a real empty file instead.
+$empty = 'D:\xcompile\empty.bin'
+if (-not (Test-Path $empty)) { Set-Content -Path $empty -Value '' -Encoding ASCII }
+# NOTE: cargo whitespace-splits env rustflags, so the array form's single element
+# "link-args=-sectcreate a b c" would leak "a", "b" and "c" to rustc as *input files*
+# ("multiple input filenames provided (first two filenames are '-' and __CGPreLoginApp)").
+# Repeat `-C link-arg=<one token>` instead; rustc accumulates them.
+Set-Item -Path "Env:CARGO_TARGET_${archUp}_APPLE_DARWIN_RUSTFLAGS" `
+    -Value ("-C link-arg=--target=$triple -C link-arg=-isysroot -C link-arg=$($sdk.Replace('\','/')) " +
+           "-C link-arg=-fuse-ld=lld -C link-arg=-Wl,-undefined,dynamic_lookup " +
+           "-C link-arg=-sectcreate -C link-arg=__CGPreLoginApp -C link-arg=__cgpreloginapp -C link-arg=$empty")
 $env:CARGO_NET_RETRY = '5'
 
 $log = Join-Path $Tree 'build\logs'
@@ -103,6 +155,14 @@ $flag = if ($Profile -eq 'release') { '--release' } else { '' }
 
 $step = "macos-cross-$Only-$Arch-$Profile-$stamp.log"
 Push-Location $Tree
+if ($Clean) {
+    # cargo caches build-script binaries; for crates whose build.rs we patch inside
+    # ~/.cargo/git/checkouts (or the registry) that cache can outlive the edit, so drop it.
+    foreach ($p in 'keepawake', 'hwcodec', 'machine-uid', 'scrap', 'clipboard', 'libsodium-sys', 'coreaudio-sys', 'rustdesk') {
+        & cmd.exe /c "cargo clean -p $p >nul 2>&1" | Out-Null
+        "  cleaned -p $p (exit=$LASTEXITCODE)"
+    }
+}
 & cmd.exe /c "cargo $Only --lib --target $target --features $Features $flag --message-format short > `"$log\$step`" 2>&1"
 $code = $LASTEXITCODE
 Pop-Location
