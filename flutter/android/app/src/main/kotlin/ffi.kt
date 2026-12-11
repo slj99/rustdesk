@@ -5,11 +5,14 @@ package ffi
 import android.content.Context
 import java.nio.ByteBuffer
 
-import com.carriez.flutter_hbb.RdClipboardManager
+import com.hostapp.core.BuildConfig
+import com.hostapp.core.RdClipboardManager
 
 object FFI {
     init {
-        System.loadLibrary("rustdesk")
+        // Name comes from the build (`app/build.gradle`, `BuildConfig.NATIVE_LIB`):
+        // the archive in `jniLibs/<abi>/` is called that, not the product name.
+        System.loadLibrary(BuildConfig.NATIVE_LIB)
     }
 
     external fun init(ctx: Context)

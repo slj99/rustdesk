@@ -103,6 +103,19 @@ fn main() {
     ] {
         println!("cargo:rerun-if-env-changed={var}");
     }
+    // The identity of this build, handed to the crate as compile-time constants
+    // (`stealth::BUILD_APP_NAME`). `src/stealth.rs` explains why the names of the
+    // helper processes, window classes and staging directories are built from it
+    // instead of being written out. Exporting it here rather than reading it with
+    // `option_env!()` in the sources is what makes cargo rebuild when it changes.
+    for (exported, source, fallback) in [
+        ("BUILD_APP_NAME", "RUSTDESK_STEALTH_APP_NAME", "RustDesk"),
+        ("BUILD_ORG", "RUSTDESK_STEALTH_ORG", "com.carriez"),
+    ] {
+        println!("cargo:rerun-if-env-changed={source}");
+        let value = std::env::var(source).unwrap_or_else(|_| fallback.to_owned());
+        println!("cargo:rustc-env={exported}={value}");
+    }
     install_android_deps();
     #[cfg(all(windows, feature = "inline"))]
     build_manifest();

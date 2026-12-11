@@ -98,7 +98,47 @@ option 键就是上游那四个：`custom-rendezvous-server` / `key` / `api-serv
 | `src/tray.rs` | `start_tray()` 隐密下直接 return（macOS 菜单栏图标同样没了）；`stealth` feature 下 `res/tray-icon.ico`、`res/mac-tray-*.png` 的字节**不再嵌进二进制** |
 | `src/server/connection.rs` | `try_start_cm_ipc()` 里不再 `run_as_user(["--tray"])` |
 | `src/platform/windows.rs` | 安装脚本不写 `%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs\Startup\<app> Tray.lnk`（`install_me` 与 `get_install_service_commands` 两处）；`run_after_run_cmds` 不拉 `--tray`、只有未授权才开新窗口 |
-| `build.rs` | sciter/`inline` 版图标可用 `RUSTDESK_ICON` 覆盖（flutter 版图标来自 runner 资源，见 §4）；`cargo:rerun-if-env-changed=RUSTDESK_STEALTH_{SERVER,KEY,API,RELAY}`（`option_env!` cargo 追不了） |
+| `build.rs` | sciter/`inline` 版图标可用 `RUSTDESK_ICON` 覆盖（flutter 版图标来自 runner 资源，见 §4）；`cargo:rerun-if-env-changed=RUSTDESK_STEALTH_{SERVER,KEY,API,RELAY}`（`option_env!` cargo 追不了）；导出 `BUILD_APP_NAME`/`BUILD_ORG`（见 §2.1） |
+| `libs/hbb_common/**` | **子模块已 vendor 进父仓库**（`git rm --cached libs/hbb_common` + 删 `.gitmodules`）⇒ 中继地址、公钥、端口、文档链接、APP_NAME/ORG、ver-type 都能改，不必 fork 子模块、不必第 5 枚 patch。`build.rs` 读 `RUSTDESK_STEALTH_*` 导出 `HBB_IDENTITY_*`；`src/config.rs`：`DEFAULT_APP_NAME`/`DEFAULT_ORG`、`LINK_DOCS_*`（含 `LINK_DOCS_MAC_PERMISSION`/`LINK_DOCS_WAYLAND`）、`RENDEZVOUS_SERVERS`/`RS_PUB_KEY`、四连端口 `RENDEZVOUS_PORT`+0..3（`parse_port()` 在 1.75 的 `const` 里手解数字）、`HELPER_URL` 键名去品牌；`src/lib.rs`：`VER_TYPE_*` + 更新检查 URL |
+| `src/common.rs` | `PORTABLE_APPNAME_RUNTIME_ENV_KEY` = `RUNTIME_APPNAME`（packer→payload 的环境变量名也不带品牌）；`is_rustdesk()` 比 `DEFAULT_APP_NAME`；新增 `api_port()`（= `RENDEZVOUS_PORT - 2`，取代硬编码 `:21114`） |
+| `src/lang.rs` + `src/lang/*` | 只留 `en/cn/tw`（删 51 个语言文件＝二进制里最大的品牌串来源）；表内**值**里的产品名一律换成 `%APP%`（键不动，查表仍按英文原文）；文档链接换 `%DOCS_MAC%`/`%DOCS_WAYLAND%`；`translate_locale()` 运行时替换成 `get_app_name()` / `LINK_DOCS_*`；单测改成「值里不得出现产品名」「占位符不得凭空出现」「docs 键必须用占位符」「`translate()` 会填掉 `%APP%`」 |
+| `src/rendezvous_mediator.rs` | 测试里的 relay 地址走 `relay_addr()`（用 `hbb_common::config::RELAY_PORT`），不写死 `:21117` |
+| `src/platform/windows.rs` | `get_create_service()` 追加 `sc failure … restart/5s/30s/60s` + `sc qservice`（反杀 §2.2）；`portable_service_logon_helper_paths()` 的目录/文件名、`try_remove_temp_update_files()` 的前缀都跟着 APP_NAME |
+| `flutter/windows/runner/service_control.h` | `InstallService()` 调 `ConfigureFailureActions()`（`ChangeServiceConfig2W`，API 装服务那条路同样有恢复动作） |
+| `src/privacy_mode/win_topmost_window.rs`、`src/platform/windows/verified_update.rs`、`libs/portable/**` | 窗口类名/进程名/更新文件前缀改走 `env!("BUILD_APP_NAME")`；packer 魔数 `b"rustdesk"`→`b"PKGDATA1"`、PE 资源名 `RDPKG`→`PKGDATA` |
+
+### 2.1 身份 / 网络：一个环境变量改全部名字
+
+单一源头 = **编译期 env**（不是 `option_env!`，因为 cargo 会把 `cargo:rustc-env` 值算进 fingerprint，改名才会重编；`option_env!` 看不见 ⇒ 改名后静默复用旧 obj）。
+
+| 变量 | 导给谁 | 决定的东西 |
+|---|---|---|
+| `RUSTDESK_STEALTH_APP_NAME` | `HBB_IDENTITY_APP_NAME` + `BUILD_APP_NAME`（root/portable build.rs） | 配置/日志目录、配置文件名、服务名 + DisplayName、防火墙规则名、ipc 管道 / unix socket、窗口标题、uni-link scheme、logon helper 目录/文件、更新临时文件前缀、单文件 packer 的解压目录名与杀进程名 |
+| `RUSTDESK_STEALTH_ORG` | `HBB_IDENTITY_ORG` | macOS `ORG`；Android 包名前缀（gradle） |
+| `RUSTDESK_STEALTH_PORT_BASE` | `HBB_IDENTITY_PORT_BASE` | `RENDEZVOUS_PORT`=base、`RELAY`=+1、`WS_*`=+2/+3、`api_port()`=base−2。自建 hbbs/hbbr 要用同一组端口跑 |
+| `RUSTDESK_STEALTH_DOCS` | `HBB_IDENTITY_DOCS` | `LINK_DOCS_*` 四个链接；留空 = 译文里的帮助链接渲染成空串 |
+| `RUSTDESK_STEALTH_SERVER` / `_KEY` | `HBB_IDENTITY_*` | `RENDEZVOUS_SERVERS` / `RS_PUB_KEY` ⇒ `rs-ny.rustdesk.com` 与内置公钥根本不进二进制 |
+| `RUSTDESK_STEALTH_UPDATE_HOST` / `_VER_TYPE` | `HBB_IDENTITY_*` | 更新检查 URL 与 `rustdesk-client`/`-server` 两个类型名 |
+| `RUSTDESK_STEALTH_APP_ID` / `_APP_LABEL` / `_NATIVE_LIB` | gradle（`flutter/android/app/build.gradle`） | apk 包名 / 启动器标签 / `lib<名字>.so`（见 §3.1） |
+
+上游默认值全部保留为 fallback ⇒ 变量不设 = 完全等同上游构建。
+派生名（目录、服务名、防火墙规则、ipc、窗口标题、scheme）都在运行时从 `APP_NAME` 长出来，所以只有上表这几个变量需要设。
+编译脚本统一走 `stealth/identity-env.ps1` 的 `Set-StealthIdentity`（`build-windows.ps1` / `build-android.ps1` / `build-macos-cross.ps1` 同一个入口，别让三处漂移）。CI 用 workflow inputs `stealth-app` / `stealth-org` / `stealth-port-base` / `stealth-docs` / `stealth-ver-type`（默认值即本机试用的 `DeskRelay` / `com.deskrelay` / `22116` / 无 docs）。
+
+本机试用值（最终名字未定稿）：`DeskRelay` / `com.deskrelay` / 端口基座 `22116` ⇒ 配置目录 `%APPDATA%\DeskRelay`、服务名 `DeskRelay`、direct-access 端口 `22118`。
+
+### 2.2 反杀（杀软/端点工具杀掉后自己回来）
+
+| 层 | 位置 | 做法 |
+|---|---|---|
+| 服务恢复动作 | `src/platform/windows.rs::get_create_service()` | `sc failure <app> reset= 86400 actions= restart/5000/restart/30000/restart/60000` + `sc qservice`（把「起来就退」也算快速失败 ⇒ 恢复动作继续生效）。延迟递增 ⇒ 反复杀我们的人变不成重启风暴，计数器每天清一次 ⇒ 第三档用不尽 |
+| API 装服务那条路 | `flutter/windows/runner/service_control.h::ConfigureFailureActions()` | 同一组恢复动作，`ChangeServiceConfig2W(SERVICE_CONFIG_FAILURE_ACTIONS)`；`CreateServiceW`/`OpenServiceW` 多要 `SERVICE_CHANGE_CONFIG` |
+| 桌面看门狗（双进程互守护） | `src/stealth.rs::run_guard()/ensure_guard()/revive_listener()` | `--stealth guard [on\|off\|status\|<slot>]`。`GUARD_SLOTS=2`、`GUARD_INTERVAL_SECS=20`：两个看门狗互相看守，谁没了另一个 20s 内拉回来；`revive_listener()` 先 `sc start <app>`（装了服务）再保证有 `--server` 在听（绿色版没服务，这条就是全部）。由 `--server` 与 `ensure_background()` 挂上 |
+| 看门狗怎么认对方 | 同上，`guard_lock()/guard_running()/claim_guard_slot()` | **心跳文件** `<log 目录>/guard-<slot>.lock`（内容=pid，每拍重写），不是扫进程名：单文件版 payload 跑在解压目录里，两次启动路径不同，扫 exe 路径/参数认不出彼此。锁目录在各平台都是按用户的（`%APPDATA%`、`/tmp/<app>-<uid>`、`~/Library/Logs/<app>`）⇒ 同一台机器两个用户不互抢槽位。两个心跳周期没刷新 = 死锁清理；抢不到槽位/写不了心跳 ⇒ 自己退出（绝不堆进程） |
+| Android 心跳 | `KeepAlive.kt` + `KeepAliveReceiver.kt` + `MainService.kt` | `AlarmManager.setExactAndAllowWhileIdle`（15 min，doze 下框架本来也只给这个频率），闹钟属于**包**不属于进程 ⇒ 进程被杀也会投递；`stealth-mode!=Y` 或 `stop-service=Y` ⇒ 撤销闹钟；`canScheduleExactAlarms()` 不给就降级 `set()` |
+
+关掉看门狗不用重编：`--stealth guard off`（写 `stealth-guard=N`，在跑的看门狗 20s 内自己退）。没 `authorize` 过的机器一个看门狗都不会起。
+
 
 机制要点：
 - Windows flutter 版 `flutter/windows/runner/main.cpp:58-67`：`rustdesk_core_main_args()` 返回空 ⇒ runner 直接 `EXIT_SUCCESS`，**Flutter 引擎和窗口都不创建**。这就是「return None = 彻底无窗」的证据。
@@ -111,7 +151,21 @@ option 键就是上游那四个：`custom-rendezvous-server` / `key` / `api-serv
 |---|---|
 | `flutter/lib/common.dart` | 新增 `isStealthMode()`；`loadPowered()` / `loadLogo()` / `loadIcon()` 隐密下返回 `SizedBox.shrink()` / `Offstage()`（“powered by rustdesk.com”、页头 logo、标签栏/CM 图标全灭） |
 | `flutter/lib/desktop/widgets/tabbar_widget.dart` | 自绘标题栏里的 logo 和硬编码 `"RustDesk"` 文字隐密下隐藏 |
-| `flutter/android/.../MainService.kt` | 前台服务通知（Android 去不掉）降级：渠道 `IMPORTANCE_MIN`、无声音/无灯、标题与正文为空、`VISIBILITY_SECRET`（非隐密仍是 `VISIBILITY_PRIVATE`）、`CATEGORY_MINIMAL`（API≥24）、渠道名不再含 RustDesk。**亮屏即唤起**：`onCreate` 里（仅 `stealth-mode=Y` 时）动态注册 `ACTION_SCREEN_ON` 接收器，收到就 `PARTIAL_WAKE_LOCK`(10s) + `FFI.startService()`；`onDestroy` 注销 |
+| `flutter/android/app/src/main/kotlin/com/hostapp/core/MainService.kt` | 前台服务通知（Android 去不掉）降级：渠道 `IMPORTANCE_MIN`、无声音/无灯、标题与正文为空、`VISIBILITY_SECRET`（非隐密仍是 `VISIBILITY_PRIVATE`）、`CATEGORY_MINIMAL`（API≥24）、渠道名不再含 RustDesk、通知标题 = 启动器标签（`notifyTitle()` 取代写死的 `DEFAULT_NOTIFY_TITLE`）、wake lock 标签 `<app>:*`、虚拟屏名 `HostVD`、日志/文档目录前缀 `host-`。**亮屏即唤起**：`onCreate` 里（仅 `stealth-mode=Y` 时）动态注册 `ACTION_SCREEN_ON` 接收器，收到就 `PARTIAL_WAKE_LOCK`(10s) + `FFI.startService()`；`onDestroy` 注销；同时 `KeepAlive.schedule(this)` 装心跳 |
+
+### 3.1 Android 包名 / 类包 / 原生库（改名的连带项）
+
+上游 `com.carriez.flutter_hbb` 既是代码包又是发布包名 ⇒ dex 字符串表里到处是它。本补丁拆开：
+
+- **代码（类）包固定中性**：`com.hostapp.core`（目录 `flutter/android/app/src/main/kotlin/com/hostapp/core/`，17 个文件重写包名/import；工具 `stealth/android-rename-package.py`）。
+- **安装身份跟编译环境**（`app/build.gradle` 顶部）：`applicationId` = `RUSTDESK_STEALTH_APP_ID`，否则 `<ORG>.<app 小写>`，都没设 = `com.hostapp.core`；`namespace "com.hostapp.core"`；`buildFeatures.buildConfig=true` + `buildConfigField NATIVE_LIB`。
+- **manifest 不带品牌**：删 `package=` 属性（相对名 `.MainService` 由 namespace 解析），`android:label` / 无障碍服务 label / deep-link scheme 用 `${appLabel}` / `${inputLabel}` / `${uniLinkScheme}` 占位符（`manifestPlaceholders`），开机测试 action 与心跳 action 用 `${applicationId}.DEBUG_BOOT_COMPLETED` / `${applicationId}.KEEP_ALIVE`。
+- **原生库文件名去品牌**：cargo `[lib] name` 不动，`stealth/build-android.ps1` 把 `liblibrustdesk.so` 拷成 `jniLibs/<abi>/lib<NATIVE_LIB>.so`（默认 `hostcore`）**并删掉旧的 `librustdesk.so`**，否则两个 .so 一起打包；`ffi.kt` 用 `System.loadLibrary(BuildConfig.NATIVE_LIB)`。
+- **保活**：`KeepAlive.kt`/`KeepAliveReceiver.kt`（§2.2）+ `SCHEDULE_EXACT_ALARM` 权限 + `.KeepAliveReceiver`（`exported=false`）。
+- `BootReceiver` 的 toast 用启动器标签，且 `stealth-mode=Y` 时不发。
+
+连带影响（动到 apk 的人要知道）：包名变了 ⇒ **必须全新安装**（升级装不上），外部注入/自动化脚本里写死的 `com.carriez.flutter_hbb`、`com.carriez.flutter_hbb.MainService`、`librustdesk.so` 都要跟着换；`adb shell am broadcast -a <pkg>.DEBUG_BOOT_COMPLETED` 之类同理。
+JNI 符号不受影响：rust 侧没有 `Java_com_carriez*` 符号（上游 CI 的 `grep 'com/carriez' src libs` 检查照旧通过，见 `.github/workflows/flutter-build.yml:1602-1614`）。
 
 `flutter/lib/desktop/pages/server_page.dart` 的 CM 图标（`_AppIcon` → `loadIcon(30)`）随 `loadIcon` 自动消失；Android 的 scam 大图（`flutter/lib/mobile/pages/server_page.dart:350`）靠换图处理（§4）。
 
@@ -140,28 +194,31 @@ option 键就是上游那四个：`custom-rendezvous-server` / `key` / `api-serv
 
 ### 5.1 Android「亮屏即唤起」
 
-`flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt`：
+`flutter/android/app/src/main/kotlin/com/hostapp/core/MainService.kt`：
 
 - `onCreate()`（在 `FFI.startServer()` + `createForegroundNotification()` 之后）→ `if (stealthMode()) registerScreenOnReceiver()`；`onDestroy()` → `unregisterScreenOnReceiver()`。非隐密模式完全不注册，上游行为一字不变。
-- 接收器必须是**动态**注册：Android 8 起 `ACTION_SCREEN_ON` 这类广播不会投递给 manifest 声明的接收器，所以 `AndroidManifest.xml` 不动（也就不多出可被外部看到的组件）。Android 13+（targetSdk 36）必须给 flag ⇒ `registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)`（`SDK_INT >= TIRAMISU` 分支），低版本走两参重载。
+- 接收器必须是**动态**注册：Android 8 起 `ACTION_SCREEN_ON` 这类广播不会投递给 manifest 声明的接收器，所以亮屏这条不加组件（也就不多一个可被外部看到的组件）；§2.2 的 `AlarmManager` 心跳不一样，它必须是 manifest 里的 `.KeepAliveReceiver`。Android 13+（targetSdk 36）必须给 flag ⇒ `registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)`（`SDK_INT >= TIRAMISU` 分支），低版本走两参重载。
 - 收到 `ACTION_SCREEN_ON`：拿 `PARTIAL_WAKE_LOCK`（10s 自动释放，防握手途中又睡着）→ 若当前没有会话（`!isStart && !isAudioStart`）就调 `FFI.startService()`。后者是 Rust 的 JNI 入口 `Java_ffi_FFI_startService`（`src/flutter_ffi.rs:3113`，本补丁后行号）＝ `stop-service=""` + `RendezvousMediator::restart()` ⇒ 中继连接立刻重建，一秒内重新在服务器上注册；有会话时不动它（会话有自己的连接）。
 - 与 §1.1 串起来：`Java_ffi_FFI_startService` 里先 `apply_baked_server()` ⇒ **每次亮屏唤起都会重新确认预定义中继**。
 
 必须知道的限制（Android 自身，不是补丁引入）：
 
-1. 动态接收器随进程存活。`force-stop`（设置里「强制停止」）或系统彻底杀进程后没人监听亮屏 ⇒ 下次开机由 `BootReceiver` 恢复；`onStartCommand` 返回 `START_NOT_STICKY`（改后 `:436`，上游有意如此，sticky 的新实例会丢失控制权）。
+1. 动态接收器随进程存活。进程被杀后没人监听亮屏；`force-stop`（设置里「强制停止」）会连带清掉本包的 `AlarmManager` 闹钟（Android 自己的行为），所以「手动强制停止」只能靠下次开机 `BootReceiver` 或人再打开一次恢复。厂商 LMK / 崩溃 / 系统回收不会把包置成 stopped 状态 ⇒ §2.2 的心跳下一拍（≤15 min）把服务拉回来。`onStartCommand` 返回 `START_NOT_STICKY`（上游有意如此，sticky 的新实例会丢失控制权）。
 2. Doze / 厂商省电（华为、小米、OPPO 的「自启动」「后台运行」）会把服务整组冻结 ⇒ 通知里点不掉，但要在系统设置里给：电池优化白名单（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 已声明）、自启动/关联启动允许、锁屏后台运行。`adb shell dumpsys deviceidle whitelist +<package>` 可加白名单。
-3. 灭屏期间中继连接仍会被 Doze 拖慢/断开，「唤起」发生在亮屏那一刻（这正是本条要解决的）。要「灭屏也秒达」需 `电池优化白名单 + 关闭 Doze`，或改用 `AlarmManager` 心跳（本补丁没加，避免多一套定时器影响稳定性）。
+3. 灭屏期间中继连接仍会被 Doze 拖慢/断开，「亮屏唤起」解决的是亮屏那一刻（§5.1），`AlarmManager` 心跳解决的是「进程没了」（§2.2）；两者都不等于「灭屏也秒达」——那需要 `电池优化白名单 + 关闭 Doze`。
 4. `MainService` 的 `foregroundServiceType="specialUse|mediaProjection|microphone"`（`AndroidManifest.xml:95`）不变；Android 14+ 前台服务类型要求已满足。
 
 ## 6. 编译与部署
 
 ```powershell
 # Windows（需要 rust+MSVC、vcpkg(VCPKG_ROOT)、flutter SDK）
-powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -ProductName Remote
-#  = strip-assets → cargo build --release --lib --features flutter,hwcodec,stealth → flutter build windows
+powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1                      # 默认身份 DeskRelay / com.deskrelay / 端口基座 22116
+powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -App Remote -Org com.example.remote -PortBase 22116
+powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -KeepBranding        # 上游身份（不改名、不改端口）
+#  = strip-assets（品牌图 + Runner.rc 版本资源）→ cargo build --release --lib --features flutter,hwcodec,stealth → flutter build windows
 # 中继服务器写死在二进制里（开机即连，见 §1.1）：
-powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -ProductName Remote -Server rs.example.com -Key '<pubkey>' -Api https://api.example.com -Relay 1.2.3.4:21117
+powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -App Remote -Server rs.example.com -Key '<pubkey>' -Api https://api.example.com -Relay 1.2.3.4:22117
+# 端口基座改了，自建 hbbs/hbbr 也要按同组端口跑：rendezvous=基座、relay=+1、ws=+2/+3；api 口 = 基座-2（22116 ⇒ 22114）
 
 # 目标机上一次性首次授权（管理员 PowerShell）
 powershell -ExecutionPolicy Bypass -File stealth\deploy-windows.ps1 -Password <pw> [-Id <固定ID>] [-Server <自建中继主机> -Key <该服务器公钥> -Api <api> -Relay <host:port>] [-Task]
@@ -190,6 +247,7 @@ inputs：
 
 - `targets`：`all`（windows + linux + macos + android）或单平台；`ios` 只能单独选 —— iOS 当不了被控端，产物只当「编得出来、链接得过」的证明，且未签名。
 - `stealth-server` / `stealth-key` / `stealth-api` / `stealth-relay`：编译期内置中继（`RUSTDESK_STEALTH_*` → `stealth::BAKED_*`，见 §1.1）。留空 = 不内置（行为同从前）。
+- `stealth-app` / `stealth-org` / `stealth-port-base` / `stealth-docs` / `stealth-ver-type`：构建身份（§2.1）。默认 `DeskRelay` / `com.deskrelay` / `22116` / 无 docs；**全留空 = 上游身份**（名字、端口、`rs-ny.rustdesk.com` 都跟从前一样）。同一次 run 的所有腿共用这份身份（job 级 env），Android 的包名/标签、`Runner.rc` 的 ProductName 也从这个身份来。
 - `strip-brand`：软版构建前把品牌图换成空白（`stealth/strip-assets.sh`）；硬版资源在树内已是空白，此开关无效。
 
 产物（每个 job 一个 artifact，名字里带变体）：
@@ -444,26 +502,35 @@ stealth\build-macos-cross.ps1 -Tree E:\work\rustdesk-hard -Arch arm64 -Only buil
 1. **无头 CM ⇒ 只能密码连接**：没有「点接受」的 UI。`authorize` 已把 `approve-mode` 锁成 `password`；若手动改回 `click`/`both`，连接会卡在等待接受（这是已知限制，不是 bug）。
 2. **改 option 要让服务进程重新读配置**：走 `--option` / `--stealth on|off`（经 IPC 写服务端配置）；纯 `Config::set_option` 只影响当前进程。
 3. 运行期开关是**按用户**的（option 在各自配置文件里）；要做到「整机永远隐密」就编译 `stealth` feature。授权标记会经 IPC 让别的用户进程也看得到（`src/stealth.rs::authorized_from_service()`，一次 `ipc::get_options()`）。
-4. 隐密 ≠ 改名：进程名/服务名/窗口标题仍来自 `get_app_name()`（`src/common.rs:1235`）。要中性化就用 custom client：exe 同级的 `custom.txt`（`load_custom_client` `src/common.rs:2518`、`read_custom_client` `:2616`）+ `src/naming.rs`；custom.txt 的 advanced settings 还能把 `stealth-mode`、`conn-type=incoming`、`disable-settings`、`disable-installation` 作为内置/硬 option 出厂写死（`libs/hbb_common/src/config.rs:2920/2929` 的 `is_incoming_only()`/`is_outgoing_only()`，安装时连托盘快捷方式都不写）。
+4. 隐密 ≠ 改名（旧条目，现已解决）：进程名/服务名/窗口标题/配置目录来自 `get_app_name()`（`src/common.rs:1235`），而 `get_app_name()` 的初值现在由编译期 `RUSTDESK_STEALTH_APP_NAME` 决定（§2.1）。运行期改名仍有另一条路：exe 同级的 `custom.txt`（`load_custom_client` `src/common.rs:2518`、`read_custom_client` `:2616`）+ `src/naming.rs`；custom.txt 的 advanced settings 还能把 `stealth-mode`、`conn-type=incoming`、`disable-settings`、`disable-installation` 作为内置/硬 option 出厂写死（`libs/hbb_common/src/config.rs:2920/2929` 的 `is_incoming_only()`/`is_outgoing_only()`，安装时连托盘快捷方式都不写）。两条别混用：编译期身份是单一事实源，custom client 会再引入一套名字来源。
 5. 隐私模式（全屏遮罩 `RustDeskPrivacyWindow`，`src/privacy_mode/win_topmost_window.rs`）默认关，本补丁不动它；隐密场景应保持关闭。
 6. 卸载/回滚：`--stealth off` 或 `--stealth reset`（清标记）+ 图标 `strip-assets.ps1 -Restore`；服务走上游 `--uninstall-service` / `--uninstall`。
 7. 首次授权前仍会出现安装页/主窗口（要把 ID 交给你）；已授权后双击 exe 只会「确保后台在跑」然后退出。安装包升级请用 `--silent-install`（隐密下不弹 Toast）。绿色单文件没有安装页：exe 同目录不会弹任何窗口，`--stealth authorize --password <pw>` 直接在控制台完成（便携分支，见 §6.4），ID 也从它的输出里读。
 8. 本 fork 是 AGPL-3.0，fork 内没有上游授权记录；闭源商用「隐密版」需要 RustDesk 官方商业授权。
 9. **Linux / macOS 上 `--stealth` 要用 `sudo`（已安装机器）**：`--stealth status|authorize|server|pin` 已加进上游的「root CLI 走用户主 ipc」名单（`src/core_main.rs:962 is_user_main_ipc_scope_cli_command()`），所以 `sudo rustdesk --stealth authorize` 读到/写的是当前登录用户的 `<app>` 主 ipc（`/tmp/<app>-<uid>/ipc`），不是 root 自己的 `/tmp/<app>-0/ipc`。不加 `sudo` 时它读写的是当前用户自己的配置，已安装机器上服务侧看不到 ⇒ `--stealth status` 会显示未授权。Windows 不需要 `sudo`，管理员 PowerShell 即可。
 10. 隐密代码里所有 ipc 调用（读授权标记、推 option、设固定密码、取 id）都走 `src/stealth.rs::ipc()`：在独立工作线程上跑（那些 `ipc::*` 包装各自 `#[tokio::main(flavor="current_thread")]`，在已有 runtime 的线程上直接调会 panic），并且把 Linux/macOS 的 `UserMainIpcScope`（thread-local，`src/ipc.rs:119-157`）带到工作线程上，失败只记日志不炸进程。
-11. **移动端 / darwin 的品牌与形态没做满**（2026-12-11 状态）：android apk 的 `application-label` 仍是 `RustDesk`（`flutter/android/app/src/main/AndroidManifest.xml` 的 `android:label`，`aapt dump badging` 直接能看到），包名仍是 `com.carriez.flutter_hbb`；iOS 只出品牌产物（不出 `.ipa`）；macOS 的 `.app`/`.dmg` 只能在 mac runner 上出，本机只到链接校验（§6.6）。这三条都是「能做但没做」，不影响桌面版的隐密行为。
+11. **移动端 / darwin 的品牌与形态**（2026-12-11 状态）：Android 的包名 / 启动器标签 / deep-link scheme / 原生库文件名已跟着身份走（§3.1），apk 仍需真机安装复核；iOS 只出品牌产物（不出 `.ipa`）；macOS 的 `.app`/`.dmg` 只能在 mac runner 上出，本机只到链接校验（§6.6）。
+12. **还剩的品牌串（下轮清，本轮没动，都在二进制里但不在关键路径上）**：
+    - 文件传输虚拟路径 `/@rustdesk/`、`/@rustdesk/tree/...`（`DocumentStorage.kt:12`、`flutter/lib/utils/android_documents.dart`、`flutter/lib/models/file_model.dart`）——**协议串**，kotlin + dart 两端要一起改，老客户端连新被控端会不认 ⇒ 单独一轮做。
+    - 临时/导入文件前缀：`.rustdesk-import-*`（`MainActivity.kt`）、`.rustdesk-<uuid>`（`DocumentTree.kt:190`）、`rustdesk-screenshot-*`（`src/client/screenshot.rs`）、`.rustdeskupdate-*` / `/tmp/.rustdeskmount-*`（`src/platform/macos/*`）、`rustdesk-install-*` / `rustdesk_installer_acl_*`（`src/platform/windows/installer_handoff/directory.rs`）、`RustDesk DRM display wake`（`src/ipc/drm.rs`）。本机被控端不走的代码，改了不痛不痒，但 `strings` 扫得到。
+    - darwin/Linux 的身份硬编码：`src/platform/macos.rs` 的 `com.carriez.{app}_service/_server` plist/label、`src/server/dbus.rs` 的 `org.rustdesk.rustdesk`、`src/manual_update.rs::PUBLIC_MACOS_BUNDLE_ID`、`flutter/macos` + `flutter/ios` 的 `Info.plist`（`com.carriez.rustdesk`）。
+    - dart 侧品牌串（`flutter/lib` 约 140 处）、channel 名 `org.rustdesk.rustdesk/host`（dart+kotlin/cpp/swift 5 处要同步）、FFI 符号 `get_rustdesk_app_name`（要重生成 bridge）。
+    - `--remap-path-prefix`（把编译路径从二进制里去掉）与 `res/blank.ico` + `RUSTDESK_ICON` 的接线。
 
 ## 8. 自查
 
 ```
-rustdesk --stealth status        # build=true active=true authorized=true approve-mode=password ...
-rustdesk --get-id                # 连接用的 ID
-tasklist | findstr /i rustdesk   # 只应看到 <app>Service / rustdesk.exe --server / rustdesk.exe --cm
+<app> --stealth status        # build=true active=true authorized=true approve-mode=password ...
+<app> --get-id                # 连接用的 ID
+<app> --stealth guard status  # guard-enabled=true interval=20s slots=[1:true, 2:true] server-running=true
+tasklist | findstr /i <app>   # 只应看到 <app>Service / <app>.exe --server / <app>.exe --cm / <app>.exe --stealth guard
+dir "%APPDATA%\<app>\log\guard-*.lock"   # 看门狗心跳（内容=pid，20s 刷一次）
 ```
 
-期望：服务 + `--server` + 无头 `--cm` 三类进程，没有任何窗口、托盘、任务栏项；Startup 文件夹里没有 `<app> Tray.lnk`。
+`<app>` = 构建身份（§2.1，本机试值 `DeskRelay`）；上游身份下就是 `rustdesk` / `%APPDATA%\RustDesk`。
+期望：服务 + `--server` + 无头 `--cm` + 两个看门狗，没有任何窗口、托盘、任务栏项；Startup 文件夹里没有 `<app> Tray.lnk`。杀掉 `--server` 或任一看门狗 ⇒ 另一侧 20s 内补回；`--stealth guard off` ⇒ 20s 内全部自退。
 
-绿色单文件（没有服务、进程名跟着载荷 exe 改名、配置仍在 `%APPDATA%\RustDesk`）：
+绿色单文件（没有服务、进程名跟着载荷 exe 改名、配置在 `%APPDATA%\<app>`）：
 
 ```
 stealth-<变体>-portable-windows-x86_64.exe --stealth status   # build=true active=true authorized=true approve-mode=password ...

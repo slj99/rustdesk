@@ -37,10 +37,26 @@ param(
     [switch]$Clean,
     [string]$Tree = 'E:\work\rustdesk',
     [string]$Features = 'flutter,stealth',
-    [string]$Toolchain = '1.81.0'
+    [string]$Toolchain = '1.81.0',
+    # build identity, the same values the windows/android legs use (`''` = upstream's names
+    # and ports). Changing them changes the config dir, port block and doc links of the
+    # cross-built library, and cargo notices: the identity goes through build.rs, so the
+    # whole tree rebuilds after a rename.
+    [string]$App = 'DeskRelay',
+    [string]$Org = 'com.deskrelay',
+    [string]$PortBase = '22116',
+    [object]$Docs = '',
+    [string]$Server = '',
+    [string]$Key = '',
+    [string]$UpdateHost = '',
+    [string]$VerType = ''
 )
 $ErrorActionPreference = 'Continue'
 $env:RUSTUP_TOOLCHAIN = $Toolchain
+
+. (Join-Path $PSScriptRoot 'identity-env.ps1')
+Set-StealthIdentity -App $App -Org $Org -PortBase $PortBase -Docs $Docs `
+    -Server $Server -Key $Key -UpdateHost $UpdateHost -VerType $VerType
 
 $target = if ($Arch -eq 'arm64') { 'aarch64-apple-darwin' } else { 'x86_64-apple-darwin' }
 $utarget = $target.Replace('-', '_')

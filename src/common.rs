@@ -50,8 +50,10 @@ pub enum GrabState {
 
 pub type NotifyMessageBox = fn(String, String, String, String) -> dyn Future<Output = ()>;
 
-// the executable name of the portable version
-pub const PORTABLE_APPNAME_RUNTIME_ENV_KEY: &str = "RUSTDESK_APPNAME";
+// the executable name of the portable version, passed from the single-file packer
+// to the payload it launches. The name is neutral on purpose: it shows up in the
+// payload's environment block next to the two process names.
+pub const PORTABLE_APPNAME_RUNTIME_ENV_KEY: &str = "RUNTIME_APPNAME";
 
 pub const PLATFORM_WINDOWS: &str = "Windows";
 pub const PLATFORM_LINUX: &str = "Linux";
@@ -1238,7 +1240,13 @@ pub fn get_app_name() -> String {
 
 #[inline]
 pub fn is_rustdesk() -> bool {
-    hbb_common::config::APP_NAME.read().unwrap().eq("RustDesk")
+    // The name this build was compiled with, not the literal upstream name: a
+    // stealth build that renamed itself is the "default client" for that name, in
+    // the same way a custom-branded client is for its own.
+    hbb_common::config::APP_NAME
+        .read()
+        .unwrap()
+        .eq(hbb_common::config::DEFAULT_APP_NAME)
 }
 
 #[inline]
@@ -1284,13 +1292,22 @@ pub fn get_api_server(api: String, custom: String) -> String {
     if res.ends_with('/') {
         res.pop();
     }
+    let api_port = format!(":{}", api_port());
     if res.starts_with("https")
-        && res.ends_with(":21114")
+        && res.ends_with(&api_port)
         && get_builtin_option(keys::OPTION_ALLOW_HTTPS_21114) != "Y"
     {
-        return res.replace(":21114", "");
+        return res.replace(&api_port, "");
     }
     res
+}
+
+/// Web console / api port of a self-hosted server: two below the rendezvous port
+/// (upstream 21116 -> 21114). A build that moved the port base has to move this
+/// with it, so nothing refers to the number itself.
+#[inline]
+pub fn api_port() -> i32 {
+    config::RENDEZVOUS_PORT - 2
 }
 
 fn get_api_server_(api: String, custom: String) -> String {
@@ -3297,7 +3314,8 @@ mod tests {
     fn test_api_server_from_bare_ipv6_rendezvous_server() {
         assert_eq!(
             get_api_server_("".to_owned(), "2001:db8::1".to_owned()),
-            "http://[2001:db8::1]:21114"
+            // The api port follows the build's port base, so the expectation uses it too.
+            format!("http://[2001:db8::1]:{}", api_port())
         );
     }
 

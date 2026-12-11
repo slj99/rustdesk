@@ -18,10 +18,15 @@ const APP_METADATA: &[u8] = &[];
 const APP_METADATA_CONFIG: &str = "meta.toml";
 const META_LINE_PREFIX_TIMESTAMP: &str = "timestamp = ";
 const META_LINE_PREFIX_FILE: &str = "file = ";
-const APP_PREFIX: &str = "rustdesk";
+// Name of the extraction directory when the package does not name an executable, and
+// the base of the file names this packer recognises. Comes from the build's identity
+// (`build.rs`), the same one the payload runs under.
+const APP_PREFIX: &str = env!("BUILD_APP_NAME");
 #[cfg(windows)]
-const VERIFIED_UPDATE_FILE_PREFIX: &str = "rustdesk-verified-";
-const APPNAME_RUNTIME_ENV_KEY: &str = "RUSTDESK_APPNAME";
+const VERIFIED_UPDATE_FILE_PREFIX: &str = concat!(env!("BUILD_APP_NAME"), "-verified-");
+// Must match `common::PORTABLE_APPNAME_RUNTIME_ENV_KEY` in the payload: the name is
+// visible in the payload's environment block, so it carries no product name.
+const APPNAME_RUNTIME_ENV_KEY: &str = "RUNTIME_APPNAME";
 #[cfg(windows)]
 const SET_FOREGROUND_WINDOW_ENV_KEY: &str = "SET_FOREGROUND_WINDOW";
 
@@ -319,9 +324,11 @@ fn main() -> Result<(), String> {
 mod win {
     use std::{fs, os::windows::process::CommandExt, path::Path, process::Command};
 
-    // Used for privacy mode(magnifier impl).
+    // Used for privacy mode(magnifier impl). The injected copy is named after this
+    // build, matching `WIN_TOPMOST_INJECTED_PROCESS_EXE` in the payload.
     pub const RUNTIME_BROKER_EXE: &'static str = "C:\\Windows\\System32\\RuntimeBroker.exe";
-    pub const WIN_TOPMOST_INJECTED_PROCESS_EXE: &'static str = "RuntimeBroker_rustdesk.exe";
+    pub const WIN_TOPMOST_INJECTED_PROCESS_EXE: &'static str =
+        concat!("RuntimeBroker_", env!("BUILD_APP_NAME"), ".exe");
 
     pub(super) fn schedule_verified_update_cleanup() -> std::io::Result<()> {
         use windows::{
@@ -364,7 +371,7 @@ mod win {
             }
         }
         let _allow_err = Command::new("taskkill")
-            .args(&["/F", "/IM", "RuntimeBroker_rustdesk.exe"])
+            .args(&["/F", "/IM", WIN_TOPMOST_INJECTED_PROCESS_EXE])
             .creation_flags(winapi::um::winbase::CREATE_NO_WINDOW)
             .output();
         let _allow_err = std::fs::copy(src, &format!("{}\\{}", dir.to_string_lossy(), tgt));

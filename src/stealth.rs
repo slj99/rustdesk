@@ -41,6 +41,35 @@ pub const OPTION_PIN_SERVER: &str = "stealth-pin-server";
 /// One-off escape hatch for a single process: `RUSTDESK_STEALTH_UI=1 <exe>`.
 pub const ENV_STEALTH_UI: &str = "RUSTDESK_STEALTH_UI";
 
+/// Watchdog switch (`Y` default, `N` retires the running watchdogs at their next
+/// check). Written by `--stealth guard on|off`.
+pub const OPTION_STEALTH_GUARD: &str = "stealth-guard";
+/// Subcommand of `--stealth` that *is* the watchdog: `--stealth guard` runs the
+/// loop, `--stealth guard <slot>` runs it as the watchdog of that slot.
+pub const SUBCOMMAND_GUARD: &str = "guard";
+/// The flag every stealth subcommand hangs off (`--stealth <sub>`), spelled once
+/// so a process scan and the argument parser cannot drift apart.
+pub const ARG_STEALTH: &str = "--stealth";
+/// Seconds a watchdog waits between two liveness checks.
+pub const GUARD_INTERVAL_SECS: u64 = 20;
+/// How many watchdogs watch each other. Killing one of them puts the other back
+/// within one interval; killing both is recovered by the boot service (installed
+/// builds) or by the next launch of the executable (portable builds).
+pub const GUARD_SLOTS: usize = 2;
+
+// Identity of this build comes from `RUSTDESK_STEALTH_APP_NAME` / `_ORG`, exported
+// by `build.rs` as `BUILD_APP_NAME` / `BUILD_ORG` (upstream's values when the
+// variables are unset). It is the same value `hbb_common::config::APP_NAME` is
+// initialised with -- `libs/hbb_common/build.rs` reads the same variables -- so one
+// build-time setting renames everything at once: the app/config/log directories, the
+// config file names, the Windows service and its display name, the firewall rule, the
+// ipc pipes and unix sockets, the window titles and the uni-link scheme.
+//
+// The names that are *not* derived at runtime from `APP_NAME` -- file names baked into
+// a `const`, window classes, staging directories -- spell `env!("BUILD_APP_NAME")`
+// inline (`concat!` needs a literal), so a renamed build leaves no name behind that a
+// scanner could match on.
+
 /// Options written by `--stealth authorize`, kept here so the CLI and the
 /// provisioning scripts agree on one list.
 ///
@@ -423,6 +452,10 @@ fn push_current_server_options() {}
 /// startup shortcut) becomes a pure "ensure it runs" trigger and then exits.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn ensure_background() {
+    // Watching the machine is part of "making sure it runs": whoever starts the
+    // launcher (double click, uni link, startup shortcut) also leaves the
+    // watchdogs behind, so an authorized machine never ends up unwatched.
+    ensure_guard();
     #[cfg(windows)]
     {
         if crate::platform::is_installed() {
@@ -442,6 +475,221 @@ pub fn ensure_background() {
     log::info!("stealth: no server process, starting `--server` in the background");
     if let Err(err) = crate::run_me(vec!["--server"]) {
         log::error!("stealth: failed to start `--server`: {err}");
+    }
+}
+
+/// True while the watchdogs are asked for. On unless `--stealth guard off`.
+///
+/// An option rather than a compile-time switch: whoever deployed the machine must
+/// be able to retire the watchdogs without a rebuild, and an unwatched machine is
+/// the expected state during an installation or a support session.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn guard_enabled() -> bool {
+    Config::get_option(OPTION_STEALTH_GUARD) != "N"
+}
+
+/// Heartbeat file a watchdog writes to say "watchdog slot `slot` is mine".
+///
+/// The log directory is used because it is per user on every platform (`%APPDATA%`
+/// for the interactive user, `/tmp/<app>-<uid>` on linux, `~/Library/Logs/<app>` on
+/// macos), so two accounts on one machine do not watch each other's slots.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn guard_lock(slot: usize) -> std::path::PathBuf {
+    Config::log_path().join(format!("guard-{slot}.lock"))
+}
+
+/// True while a watchdog holds slot `slot`.
+///
+/// A heartbeat file rather than a process scan, because a single-file build runs its
+/// payload out of an extraction directory: the two watchdogs of such a build carry the
+/// same name but not the same path, and `crate::common::check_process()` compares the
+/// first argument of a process only, so it cannot tell the two slots apart either.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn guard_running(slot: usize) -> bool {
+    let Ok(meta) = std::fs::metadata(guard_lock(slot)) else {
+        return false;
+    };
+    match meta.modified().ok().and_then(|t| t.elapsed().ok()) {
+        // Two missed beats: killed, crashed, or the machine rebooted while it slept.
+        Some(age) => age <= std::time::Duration::from_secs(GUARD_INTERVAL_SECS * 2),
+        None => false,
+    }
+}
+
+/// Writes (or refreshes) this process's heartbeat in slot `slot`.
+///
+/// False when somebody else is already beating there, and when the heartbeat cannot be
+/// written at all: a watchdog nobody can see would have every process start another one
+/// on every check, so it retires instead of multiplying.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn claim_guard_slot(slot: usize) -> bool {
+    let path = guard_lock(slot);
+    if guard_running(slot) {
+        match std::fs::read_to_string(&path) {
+            // Our own file, from the beat before this one, is not a reason to stop.
+            Ok(text) if text.trim() == std::process::id().to_string() => {}
+            _ => return false,
+        }
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    if let Err(err) = std::fs::write(&path, std::process::id().to_string()) {
+        log::error!("stealth: watchdog {slot} cannot write its heartbeat: {err}");
+        return false;
+    }
+    true
+}
+
+/// Drops this process's heartbeat so the slot is free again right away.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn release_guard_slot(slot: usize) {
+    std::fs::remove_file(guard_lock(slot)).ok();
+}
+
+/// Start the watchdogs whose slot is still free.
+///
+/// Called by the processes that are already running anyway (`authorize`,
+/// `--server`), so a machine that was never watched gets watched and a machine
+/// that lost one watchdog gets that one back.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn ensure_guard() {
+    if !guard_enabled() || !is_stealth() || !is_authorized() {
+        return;
+    }
+    for slot in 1..=GUARD_SLOTS {
+        if guard_running(slot) {
+            continue;
+        }
+        log::info!("stealth: no watchdog in slot {slot}, starting one");
+        // `--stealth` first: `core_main()` dispatches on the first argument.
+        if let Err(err) = crate::run_me(vec![
+            ARG_STEALTH.to_owned(),
+            SUBCOMMAND_GUARD.to_owned(),
+            slot.to_string(),
+        ]) {
+            log::error!("stealth: failed to start the watchdog: {err}");
+        }
+    }
+}
+
+/// Puts the listener back when it is gone.
+///
+/// An installed build listens through the boot service; a watchdog in the user
+/// session may not have the right to start it, so it asks the service control
+/// manager and then, whatever the answer was, makes sure a `--server` is listening
+/// in this session. That fallback is the whole point for a portable build, where
+/// there is no service at all.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn revive_listener() {
+    #[cfg(windows)]
+    if crate::platform::is_installed() && !crate::platform::is_self_service_running() {
+        log::warn!("stealth: the boot service is not running, asking the SCM to start it");
+        let app = crate::get_app_name();
+        match std::process::Command::new("sc")
+            .args(["start", &app])
+            .output()
+        {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => log::warn!(
+                "stealth: `sc start {app}` failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(err) => log::warn!("stealth: failed to run `sc start {app}`: {err}"),
+        }
+    }
+    if !crate::check_process("--server", false) {
+        log::info!("stealth: no server process, starting `--server`");
+        if let Err(err) = crate::run_me(vec!["--server"]) {
+            log::error!("stealth: failed to start `--server`: {err}");
+        }
+    }
+}
+
+/// The watchdog loop. Never returns.
+///
+/// Deliberately dumb: it never decides anything on its own, it only re-does what
+/// the operator already asked for, and it retires by itself when the mode is
+/// turned off, when the guard is switched off, or before an installation has been
+/// authorized -- so a machine that was never authorized stays quiet.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn run_guard(slot: usize) -> ! {
+    if !claim_guard_slot(slot) {
+        log::info!("stealth: watchdog slot {slot} is already taken, exiting");
+        std::process::exit(0);
+    }
+    log::info!(
+        "stealth: watchdog {slot} running (pid {})",
+        std::process::id()
+    );
+    let every = std::time::Duration::from_secs(GUARD_INTERVAL_SECS.max(5));
+    loop {
+        if !is_stealth() || !guard_enabled() || !is_authorized() {
+            log::info!("stealth: watchdog {slot} retiring");
+            release_guard_slot(slot);
+            std::process::exit(0);
+        }
+        // Refresh the heartbeat, and stop being a watchdog if somebody else took the
+        // slot over while we were asleep -- two watchdogs in one slot is exactly the
+        // process pile-up the slots exist to prevent.
+        if !claim_guard_slot(slot) {
+            log::info!("stealth: watchdog slot {slot} was taken over, exiting");
+            std::process::exit(0);
+        }
+        revive_listener();
+        for other in 1..=GUARD_SLOTS {
+            if other == slot || guard_running(other) {
+                continue;
+            }
+            log::info!("stealth: watchdog {other} is gone, starting it");
+            if let Err(err) = crate::run_me(vec![
+                ARG_STEALTH.to_owned(),
+                SUBCOMMAND_GUARD.to_owned(),
+                other.to_string(),
+            ]) {
+                log::error!("stealth: failed to start the watchdog: {err}");
+            }
+        }
+        std::thread::sleep(every);
+    }
+}
+
+/// `--stealth guard [on|off|status|<slot>]`; a bare `guard` *becomes* the
+/// watchdog of slot 1 and blocks.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn cli_guard(args: &[String]) -> String {
+    match args.first().map(|s| s.as_str()) {
+        None => run_guard(1),
+        Some("on" | "Y") => {
+            set_option_everywhere(OPTION_STEALTH_GUARD, "Y");
+            ensure_guard();
+            format!(
+                "{OPTION_STEALTH_GUARD}=Y, {GUARD_SLOTS} watchdogs watch each other every \
+                 {GUARD_INTERVAL_SECS}s"
+            )
+        }
+        Some("off" | "N" | "n") => {
+            set_option_everywhere(OPTION_STEALTH_GUARD, "N");
+            format!(
+                "{OPTION_STEALTH_GUARD}=N, running watchdogs retire within \
+                 {GUARD_INTERVAL_SECS}s"
+            )
+        }
+        Some("status") => {
+            let slots: Vec<String> = (1..=GUARD_SLOTS)
+                .map(|slot| format!("{slot}:{}", guard_running(slot)))
+                .collect();
+            format!(
+                "guard-enabled={} interval={GUARD_INTERVAL_SECS}s slots=[{}] server-running={}",
+                guard_enabled(),
+                slots.join(", "),
+                crate::check_process("--server", false),
+            )
+        }
+        Some(slot) => match slot.parse::<usize>() {
+            Ok(slot) if slot >= 1 => run_guard(slot),
+            _ => format!("invalid watchdog slot: {slot} (1..={GUARD_SLOTS})"),
+        },
     }
 }
 
@@ -539,6 +787,8 @@ pub fn cli(args: &[String]) -> String {
         }
         "authorize" => authorize(&args[2..]),
         "server" => cli_server(&args[2..]),
+        // A bare `--stealth guard` blocks: it *is* the watchdog process.
+        SUBCOMMAND_GUARD => cli_guard(&args[2..]),
         "pin" => {
             let value = match args.get(2).map(|s| s.as_str()) {
                 Some("N") | Some("n") | Some("off") => "N",
@@ -566,7 +816,7 @@ pub fn cli(args: &[String]) -> String {
              api:    baked=\"{}\" current=\"{}\"\n\
              relay:  baked=\"{}\" current=\"{}\"\n\
              usage: --stealth [status|on|off|authorize --password <pw>|server <id-server> \
-             <key> <api> <relay>|-|allow-ui|deny-ui|allow-client|deny-client|pin Y|N|reset]",
+             <key> <api> <relay>|-|allow-ui|deny-ui|allow-client|deny-client|pin Y|N|guard [on|off|status|<slot>]|reset]",
             STEALTH_BUILD,
             is_stealth(),
             is_authorized(),

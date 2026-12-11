@@ -62,6 +62,31 @@ on:
         required: false
         default: ""
         type: string
+      stealth-app:
+        description: "Identity: app name, drives exe/service/config/window/uni-link names (RUSTDESK_STEALTH_APP_NAME). Empty = keep upstream `RustDesk`."
+        required: false
+        default: "DeskRelay"
+        type: string
+      stealth-org:
+        description: "Identity: organisation / bundle id, and the prefix of the android package name (RUSTDESK_STEALTH_ORG). Empty = keep upstream `com.carriez`."
+        required: false
+        default: "com.deskrelay"
+        type: string
+      stealth-port-base:
+        description: "Identity: first of the four hbbs/hbbr ports; relay = +1, websockets = +2/+3 (RUSTDESK_STEALTH_PORT_BASE). Empty = keep upstream 21116-21119."
+        required: false
+        default: "22116"
+        type: string
+      stealth-docs:
+        description: "Documentation host the translated help links point at (RUSTDESK_STEALTH_DOCS). Empty = no help links at all."
+        required: false
+        default: ""
+        type: string
+      stealth-ver-type:
+        description: "Update-check type name (RUSTDESK_STEALTH_VER_TYPE). Empty = keep upstream `rustdesk-client` / `rustdesk-server`."
+        required: false
+        default: ""
+        type: string
       strip-brand:
         description: "Soft variant only: blank every brand image before building (hard variant already ships blank assets, so this does nothing there)."
         required: false
@@ -94,6 +119,16 @@ env:
   RUSTDESK_STEALTH_KEY: ${{ inputs.stealth-key }}
   RUSTDESK_STEALTH_API: ${{ inputs.stealth-api }}
   RUSTDESK_STEALTH_RELAY: ${{ inputs.stealth-relay }}
+  # Build identity (libs/hbb_common/build.rs + build.rs + libs/portable/build.rs read these,
+  # and flutter/android/app/build.gradle derives the apk package/label from them). An empty
+  # value keeps upstream's name, so a leg that wants the stock RustDesk identity is possible;
+  # every leg of one run must use the same values -- they decide config paths, service names,
+  # window titles, the uni-link scheme and the port block.
+  RUSTDESK_STEALTH_APP_NAME: ${{ inputs.stealth-app }}
+  RUSTDESK_STEALTH_ORG: ${{ inputs.stealth-org }}
+  RUSTDESK_STEALTH_PORT_BASE: ${{ inputs.stealth-port-base }}
+  RUSTDESK_STEALTH_DOCS: ${{ inputs.stealth-docs }}
+  RUSTDESK_STEALTH_VER_TYPE: ${{ inputs.stealth-ver-type }}
 
 permissions:
   contents: read

@@ -39,6 +39,18 @@ param(
     [string]$Key = '',
     [string]$Api = '',
     [string]$Relay = '',
+    # Build identity: the name this build goes by. Same variables the rust half reads
+    # (libs/hbb_common/build.rs), and flutter/android/app/build.gradle derives the apk's
+    # package name, launcher label and deep-link scheme from them.
+    [string]$App = 'DeskRelay',
+    [string]$Org = 'com.deskrelay',
+    # apk package name; empty = <Org>.<app lower>
+    [string]$AppId = '',
+    # label shown by the launcher; empty = -App
+    [string]$AppLabel = '',
+    [string]$PortBase = '22116',
+    # name of the native archive staged into jniLibs (the product name must not be a filename)
+    [string]$NativeLib = 'hostcore',
     [switch]$SkipGradlePatch
 )
 $ErrorActionPreference = 'Stop'
@@ -206,10 +218,14 @@ if (-not $KeepBranding) {
     & (Join-Path $Tree 'stealth\strip-assets.ps1') | Out-Null
 }
 $env:RUSTDESK_CARGO_EXTRA_FEATURES = 'stealth'
-foreach ($pair in @(@('RUSTDESK_STEALTH_SERVER', $Server), @('RUSTDESK_STEALTH_KEY', $Key),
-                    @('RUSTDESK_STEALTH_API', $Api), @('RUSTDESK_STEALTH_RELAY', $Relay))) {
-    if ($pair[1]) { Set-Item -Path "Env:$($pair[0])" -Value $pair[1] }
-}
+# Identity + baked server, through the one helper every stealth build uses: the rust
+# crates read these in their build.rs, and gradle reads the same names
+# (flutter/android/app/build.gradle), so the apk package, the launcher label, the
+# deep-link scheme and the .so file name all come from the same values.
+. (Join-Path $PSScriptRoot 'identity-env.ps1')
+Set-StealthIdentity -App $App -Org $Org -PortBase $PortBase `
+    -Server $Server -Key $Key -Api $Api -Relay $Relay `
+    -AppId $AppId -AppLabel $AppLabel -NativeLib $NativeLib
 
 $logdir = Join-Path $Tree 'build\logs'
 New-Item -ItemType Directory -Force -Path $logdir | Out-Null
@@ -279,7 +295,14 @@ if ($Only -in @('all', 'lib')) {
     if (-not (Test-Path $so)) { throw "cargo ndk finished but $so is missing" }
     $jni = Join-Path $Tree "flutter\android\app\src\main\jniLibs\$Abi"
     New-Item -ItemType Directory -Force -Path $jni | Out-Null
-    Copy-Item -Force $so (Join-Path $jni 'librustdesk.so')
+    # The cargo library keeps its own name (the desktop builds link against it), but the
+    # archive inside the apk must not be called after the product: `ffi.kt` loads whatever
+    # `BuildConfig.NATIVE_LIB` says, which gradle takes from RUSTDESK_STEALTH_NATIVE_LIB.
+    # Any earlier name is dropped, or it gets packaged next to the new one.
+    Get-ChildItem $jni -Filter '*.so' -EA SilentlyContinue |
+        Where-Object { $_.Name -ne "libc++_shared.so" -and $_.Name -ne "lib$NativeLib.so" } |
+        Remove-Item -Force
+    Copy-Item -Force $so (Join-Path $jni "lib$NativeLib.so")
     $cxx = Join-Path $ndk "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\$($m.ndklib)\libc++_shared.so"
     if (-not (Test-Path $cxx)) { throw "NDK libc++_shared.so not found: $cxx" }
     Copy-Item -Force $cxx $jni

@@ -10,14 +10,19 @@ use std::{
 const BIN_DATA: &[u8] = include_bytes!("../data.bin");
 
 // The per-customer payload, injected into the RCDATA resource after the template
-// has been built, so that customizing a client needs no recompilation.
+// has been built, so that customizing a client needs no recompilation. The name of
+// that resource shows up in the PE resource directory, so it carries no product name.
 #[cfg(windows)]
-const PACKAGE_RESOURCE_NAME: &str = "RDPKG";
+const PACKAGE_RESOURCE_NAME: &str = "PKGDATA";
 
 // 4bytes
 const LENGTH: usize = 4;
-const IDENTIFIER: &[u8] = b"rustdesk";
-const IDENTIFIER_LENGTH: usize = 8;
+// Frame marker of the packed payload (see `generate.py`, which writes the same
+// bytes): start of the blob, between entries, and the terminator before the name of
+// the executable to launch. It is the first thing a scanner sees in a single-file
+// build, so it carries no product name either.
+const IDENTIFIER: &[u8] = b"PKGDATA1";
+const IDENTIFIER_LENGTH: usize = IDENTIFIER.len();
 const MD5_LENGTH: usize = 32;
 const BUF_SIZE: usize = 4096;
 

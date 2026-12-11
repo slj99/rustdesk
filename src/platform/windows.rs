@@ -1247,12 +1247,16 @@ pub fn portable_service_logon_helper_paths() -> Option<(PathBuf, PathBuf)> {
     // If users report redirected/non-standard LocalAppData issues, switch to:
     // `BaseDirs::new()?.data_local_dir()` for Known Folder-based resolution.
     let user_dir = hbb_common::directories_next::UserDirs::new()?;
+    // Named after this build, not after the upstream product: the logon helper is a
+    // copy of the executable that sits in a directory whose name is visible to every
+    // scanner that looks at the profile.
+    let app = crate::get_app_name().to_lowercase();
     let dir = user_dir
         .home_dir()
         .join("AppData")
         .join("Local")
-        .join("rustdesk-sciter");
-    let dst = dir.join("rustdesk.exe");
+        .join(format!("{app}-logon"));
+    let dst = dir.join(format!("{app}.exe"));
     Some((dir, dst))
 }
 
@@ -4152,9 +4156,19 @@ if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{ap
 ", app_name = crate::get_app_name())
     } else {
         let exe = escape_nested_cmd_ampersands(exe);
+        // Recovery actions, so that a service that dies *unexpectedly* -- a process
+        // killed by an antivirus or an endpoint tool, a machine that came back from a
+        // crash -- is put back by the service control manager without a human and
+        // without waiting for the next interactive logon. The delays grow, so a
+        // product that keeps killing us cannot turn this into a restart storm, and the
+        // counters are cleared daily so the third action never runs out. `qservice`
+        // makes the SCM count an early exit as a quick failure, which is what keeps the
+        // actions firing when the process is killed shortly after every start.
         format!("
 sc create {app_name} binpath= \"\\\"{exe}\\\" --service\" start= auto DisplayName= \"{app_name} Service\"
+sc failure {app_name} reset= 86400 actions= restart/5000/restart/30000/restart/60000
 sc start {app_name}
+sc qservice {app_name}
 ",
     app_name = crate::get_app_name())
     }
@@ -4190,9 +4204,15 @@ pub fn try_remove_temp_update_files() {
             let path = entry.path();
             if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
                 // Match downloaded installers, verified copies, and abandoned handoff scripts.
-                if (file_name.starts_with("rustdesk-")
+                // The prefixes follow the build's identity, the same names the update flow
+                // writes these files under.
+                let app_name = crate::get_app_name();
+                let installer_prefix = format!("{}-", app_name);
+                let install_script_prefix = format!("{}_install_", app_name);
+                if (file_name.starts_with(installer_prefix.as_str())
                     && (file_name.ends_with(".msi") || file_name.ends_with(".exe")))
-                    || (file_name.starts_with("rustdesk_install_") && file_name.ends_with(".bat"))
+                    || (file_name.starts_with(install_script_prefix.as_str())
+                        && file_name.ends_with(".bat"))
                 {
                     // Skip files modified within the last hour to avoid deleting files being downloaded
                     if let Ok(metadata) = std::fs::metadata(&path) {

@@ -82,6 +82,33 @@ inline DWORD RemoveService(const wchar_t* name) {
   return error == ERROR_SERVICE_MARKED_FOR_DELETE ? ERROR_SUCCESS : error;
 }
 
+inline void ConfigureFailureActions(SC_HANDLE service) {
+  // Recovery actions: a service process that dies unexpectedly -- an antivirus or
+  // an endpoint tool terminating it, a machine coming back from a crash -- is put
+  // back by the service control manager without a human and without waiting for the
+  // next interactive logon. The delays grow, so a product that keeps killing us
+  // cannot turn this into a restart storm, and the counters are cleared once a day
+  // so the last action never runs out. This is the equivalent of the `sc failure`
+  // line the script-based installation adds, for the path that registers the
+  // service through the API instead.
+  SC_ACTION actions[] = {
+      {SC_ACTION_RESTART, 5000},
+      {SC_ACTION_RESTART, 30000},
+      {SC_ACTION_RESTART, 60000},
+  };
+  SERVICE_FAILURE_ACTIONS_W config{};
+  config.dwResetPeriod = 86400;
+  config.lpRebootMsg = nullptr;
+  config.lpCommand = nullptr;
+  config.nActions = static_cast<DWORD>(sizeof(actions) / sizeof(actions[0]));
+  config.lpsaActions = actions;
+  if (!ChangeServiceConfig2W(service, SERVICE_CONFIG_FAILURE_ACTIONS, &config)) {
+    std::fwprintf(stderr,
+                  L"Failed to set service recovery actions: Windows error %lu\n",
+                  GetLastError());
+  }
+}
+
 inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
                             bool rollback_on_failure) {
   if (!*executable || wcschr(executable, L'"')) {
@@ -99,20 +126,22 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   }
   ServiceHandle service(
       CreateServiceW(manager.get(), name, display_name.c_str(),
-                     SERVICE_START | DELETE, SERVICE_WIN32_OWN_PROCESS,
-                     SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                     binary_path.c_str(), nullptr,
+                     SERVICE_START | DELETE | SERVICE_CHANGE_CONFIG,
+                     SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
+                     SERVICE_ERROR_NORMAL, binary_path.c_str(), nullptr,
                      nullptr, nullptr, nullptr, nullptr),
       CloseServiceHandle);
   const bool created = service != nullptr;
   // --after-install can reuse a registration. Preserve its executable and
   // account, as the previous create-then-start script did.
   if (!service && GetLastError() == ERROR_SERVICE_EXISTS) {
-    service.reset(OpenServiceW(manager.get(), name, SERVICE_START));
+    service.reset(OpenServiceW(manager.get(), name,
+                               SERVICE_START | SERVICE_CHANGE_CONFIG));
   }
   if (!service) {
     return GetLastError();
   }
+  ConfigureFailureActions(service.get());
   if (StartServiceW(service.get(), 0, nullptr)) {
     return ERROR_SUCCESS;
   }

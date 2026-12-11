@@ -11,6 +11,10 @@ import datetime
 length_count = 4
 # encoding
 encoding = 'utf-8'
+# Frame marker of the packed payload, must stay identical to `IDENTIFIER` in
+# `src/bin_reader.rs`. It carries no product name: it is the first thing a scanner
+# sees in a single-file build. Keep the byte length in sync with the Rust side.
+BLOB_IDENTIFIER = b"PKGDATA1"
 
 # output: {path: (compressed_data, file_md5)}
 
@@ -58,7 +62,7 @@ def write_package_metadata(md5_table: dict, output_folder: str, exe: str):
 
 def write_blob(md5_table: dict, output_path: str, exe: str):
     with open(output_path, "wb") as f:
-        f.write("rustdesk".encode(encoding=encoding))
+        f.write(BLOB_IDENTIFIER)
         for path in md5_table.keys():
             (compressed_data, md5_code) = md5_table[path]
             data_length = len(compressed_data)
@@ -73,7 +77,7 @@ def write_blob(md5_table: dict, output_path: str, exe: str):
             # md5 code
             f.write(md5_code)
         # end
-        f.write("rustdesk".encode(encoding=encoding))
+        f.write(BLOB_IDENTIFIER)
         # executable
         f.write(exe.encode(encoding='utf-8'))
     print(f"Metadata has been written to {output_path}")

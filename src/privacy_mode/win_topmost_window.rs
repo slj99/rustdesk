@@ -30,10 +30,17 @@ use winapi::{
 pub(super) const PRIVACY_MODE_IMPL: &str = "privacy_mode_impl_mag";
 
 pub const ORIGIN_PROCESS_EXE: &'static str = "C:\\Windows\\System32\\RuntimeBroker.exe";
-pub const WIN_TOPMOST_INJECTED_PROCESS_EXE: &'static str = "RuntimeBroker_rustdesk.exe";
+// The helper process injected into the privacy-mode session is a copy of this
+// executable under a name of its own. Upstream names it after its product; this
+// build names it after its own identity, so the process list and the on-disk copy
+// never carry a name a scanner could match on.
+pub const WIN_TOPMOST_INJECTED_PROCESS_EXE: &'static str =
+    concat!("RuntimeBroker_", env!("BUILD_APP_NAME"), ".exe");
 pub const INJECTED_PROCESS_EXE: &'static str = WIN_TOPMOST_INJECTED_PROCESS_EXE;
-pub(super) const PRIVACY_WINDOW_CLASS: &'static str = "RustDeskPrivacyWindowClass";
-pub(super) const PRIVACY_WINDOW_NAME: &'static str = "RustDeskPrivacyWindow";
+pub(super) const PRIVACY_WINDOW_CLASS: &'static str =
+    concat!(env!("BUILD_APP_NAME"), "PrivacyWindowClass");
+pub(super) const PRIVACY_WINDOW_NAME: &'static str =
+    concat!(env!("BUILD_APP_NAME"), "PrivacyWindow");
 const PRIVACY_WINDOW_WAIT_MILLIS: u128 = 1_000;
 const PRIVACY_WINDOW_WAIT_EXTRA_MONITOR_MILLIS: u128 = 500;
 const PRIVACY_WINDOW_POLL_INTERVAL_MILLIS: u64 = 100;

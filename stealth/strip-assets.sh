@@ -71,6 +71,29 @@ if [ -d "$root/flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset" ]; then
     < <(find "$root/flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset" -name 'Icon-App-*.png')
 fi
 
+# Windows version resource: ProductName / FileDescription / OriginalFilename / CompanyName.
+# Those strings sit at a fixed offset of every PE file and are the first thing a scanner matches
+# on, so they follow the build's identity instead of naming the upstream product.
+# `RUSTDESK_STEALTH_APP_NAME` is the same variable the rust build reads (libs/hbb_common/build.rs);
+# with it unset a neutral word is used, and never the upstream name.
+rc="flutter/windows/runner/Runner.rc"
+if [ -e "$root/$rc" ]; then
+  name="${RUSTDESK_STEALTH_APP_NAME:-Remote}"
+  if [ "$restore" = "1" ]; then
+    if [ -e "$backup/$rc" ]; then cp -f "$backup/$rc" "$root/$rc"; echo "restored $rc"; fi
+  else
+    mkdir -p "$(dirname "$backup/$rc")"
+    [ -e "$backup/$rc" ] || cp "$root/$rc" "$backup/$rc"
+    # `#` as the sed delimiter: the alternation in the first pattern uses `|`.
+    sed -i -E \
+      -e "s#(VALUE \"(ProductName|FileDescription|CompanyName|InternalName|LegalTrademarks|Comments)\",[[:space:]]*)\"[^\"]*\"#\1\"$name\"#g" \
+      -e "s#(VALUE \"OriginalFilename\",[[:space:]]*)\"[^\"]*\"#\1\"$name.exe\"#g" \
+      -e 's#(VALUE "LegalCopyright",[[:space:]]*)"[^"]*"#\1" "#g' \
+      "$root/$rc"
+    echo "neutralized $rc (ProductName=$name)"
+  fi
+fi
+
 # Self-check. `repl` deliberately skips paths that do not exist, which once silently hid the fact
 # that the list named `flutter/assets/icon.png` (there is no such file) while the real
 # `flutter/assets/icon.svg` and the 640 KB `flutter/assets/scam.png` screenshot stayed brand-marked

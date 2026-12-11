@@ -1900,6 +1900,13 @@ mod tests {
         assert!(AnswererSlot::take().is_some());
     }
 
+    /// A relay as the rendezvous server names it: host plus the port a relay of this
+    /// build listens on. The port is part of the build's identity, so a test must not
+    /// write it out.
+    fn relay_addr(host: &str) -> String {
+        format!("{host}:{}", hbb_common::config::RELAY_PORT)
+    }
+
     #[test]
     fn relay_request_must_name_a_relay_this_peer_offered() {
         let host: std::net::SocketAddr = "127.0.0.1:21116".parse().unwrap();
@@ -1917,9 +1924,9 @@ mod tests {
             ..Default::default()
         };
         let uuid = "e4c181d0-41c7-4ae6-8ef0-36581b6b2b12";
-        let reported = request("reported-relay.example:21117", uuid);
+        let reported = request(&relay_addr("reported-relay.example"), uuid);
         assert!(mediator.check_relay_request(&reported, now).is_ok());
-        let unknown = request("other-host.example:21117", uuid);
+        let unknown = request(&relay_addr("other-host.example"), uuid);
         assert!(mediator.check_relay_request(&unknown, now).is_err());
         let bad_uuid = request("reported-relay.example", "a\r\nb");
         assert!(mediator.check_relay_request(&bad_uuid, now).is_err());
@@ -1941,12 +1948,12 @@ mod tests {
         super::remember_reported_relay("expiring-relay.example", reported_at);
         let just_before = reported_at + super::REPORTED_RELAY_TTL - Duration::from_secs(1);
         assert!(super::is_reported_relay(
-            "expiring-relay.example:21117",
+            &relay_addr("expiring-relay.example"),
             just_before
         ));
         let expired = reported_at + super::REPORTED_RELAY_TTL;
         assert!(!super::is_reported_relay(
-            "expiring-relay.example:21117",
+            &relay_addr("expiring-relay.example"),
             expired
         ));
     }

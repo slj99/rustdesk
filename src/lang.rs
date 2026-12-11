@@ -1,114 +1,28 @@
 use hbb_common::regex::Regex;
 use std::ops::Deref;
 
-mod ar;
-mod az;
-mod be;
-mod bg;
-mod ca;
+/// Placeholder the translation tables use wherever a sentence names the product.
+/// `translate()` replaces it with the app name this build runs under, so no table
+/// text contains an identity string at compile time.
+pub const APP_PLACEHOLDER: &str = "%APP%";
+/// Placeholders for the documentation links the tables hand to the UI. They come
+/// from `hbb_common::config::LINK_DOCS_*`, i.e. from the build's docs host, and a
+/// build that has no documentation host renders them as nothing.
+pub const DOCS_PLACEHOLDER_MAC: &str = "%DOCS_MAC%";
+pub const DOCS_PLACEHOLDER_WAYLAND: &str = "%DOCS_WAYLAND%";
+
+// Only the two languages a stealth deployment needs are compiled in. The rest of
+// the upstream tables -- 51 files, tens of thousands of translated characters --
+// were the single largest source of brand strings in the binary, because nearly
+// every language mentions the product name somewhere in its text.
 mod cn;
-mod cs;
-mod da;
-mod de;
-mod el;
 mod en;
-mod eo;
-mod es;
-mod et;
-mod eu;
-mod fa;
-mod gu;
-mod fr;
-mod he;
-mod hi;
-mod hr;
-mod hu;
-mod id;
-mod it;
-mod ja;
-mod ko;
-mod kz;
-mod lt;
-mod lv;
-mod nb;
-mod nl;
-mod pl;
-mod pt_BR;
-mod pt_PT;
-mod ro;
-mod ru;
-mod sc;
-mod sk;
-mod sl;
-mod sq;
-mod sr;
-mod sv;
-mod th;
-mod tr;
 mod tw;
-mod uk;
-mod ur;
-mod vi;
-mod ta;
-mod ge;
-mod fi;
-mod ml;
-mod gl;
 
 pub const LANGS: &[(&str, &str)] = &[
     ("en", "English"),
-    ("it", "Italiano"),
-    ("fr", "Français"),
-    ("de", "Deutsch"),
-    ("nl", "Nederlands"),
-    ("nb", "Norsk bokmål"),
     ("zh-cn", "简体中文"),
     ("zh-tw", "繁體中文"),
-    ("pt-pt", "Português (Portugal)"),
-    ("pt-br", "Português (Brasil)"),
-    ("es", "Español"),
-    ("et", "Eesti keel"),
-    ("eu", "Euskara"),
-    ("hu", "Magyar"),
-    ("bg", "Български"),
-    ("be", "Беларуская"),
-    ("ru", "Русский"),
-    ("sk", "Slovenčina"),
-    ("id", "Indonesia"),
-    ("cs", "Čeština"),
-    ("da", "Dansk"),
-    ("eo", "Esperanto"),
-    ("tr", "Türkçe"),
-    ("vi", "Tiếng Việt"),
-    ("pl", "Polski"),
-    ("ja", "日本語"),
-    ("ko", "한국어"),
-    ("kz", "Қазақ"),
-    ("uk", "Українська"),
-    ("ur", "اردو"),
-    ("fa", "فارسی"),
-    ("ca", "Català"),
-    ("gl", "Galego"),
-    ("el", "Ελληνικά"),
-    ("sv", "Svenska"),
-    ("sq", "Shqip"),
-    ("sr", "Srpski"),
-    ("th", "ภาษาไทย"),
-    ("sl", "Slovenščina"),
-    ("ro", "Română"),
-    ("lt", "Lietuvių"),
-    ("lv", "Latviešu"),
-    ("ar", "العربية"),
-    ("he", "עברית"),
-    ("hr", "Hrvatski"),
-    ("sc", "Sardu"),
-    ("ta", "தமிழ்"),
-    ("ge", "ქართული"),
-    ("fi", "Suomi"),
-    ("ml", "മലയാളം"),
-    ("hi", "हिंदी"),
-    ("gu", "ગુજરાતી"),
-    ("az", "Azərbaycan dili"),
 ];
 
 pub(crate) fn cjk_ui_unavailable() -> bool {
@@ -209,60 +123,10 @@ pub fn translate_locale(name: String, locale: &str) -> String {
         cjk_ui_unavailable(),
     );
     let m = match lang.as_str() {
-        "fr" => fr::T.deref(),
+        // The two languages of a stealth build. Anything else -- and the machine's
+        // own system language is just one more of those -- falls back to English.
         "zh-cn" => cn::T.deref(),
-        "it" => it::T.deref(),
         "zh-tw" => tw::T.deref(),
-        "de" => de::T.deref(),
-        "nb" => nb::T.deref(),
-        "nl" => nl::T.deref(),
-        "es" => es::T.deref(),
-        "et" => et::T.deref(),
-        "eu" => eu::T.deref(),
-        "hu" => hu::T.deref(),
-        "ru" => ru::T.deref(),
-        "eo" => eo::T.deref(),
-        "id" => id::T.deref(),
-        "br" => pt_BR::T.deref(),
-        "pt" => pt_BR::T.deref(),
-        "pt-br" => pt_BR::T.deref(),
-        "pt-pt" => pt_PT::T.deref(),
-        "tr" => tr::T.deref(),
-        "cs" => cs::T.deref(),
-        "da" => da::T.deref(),
-        "sk" => sk::T.deref(),
-        "vi" => vi::T.deref(),
-        "pl" => pl::T.deref(),
-        "ja" => ja::T.deref(),
-        "ko" => ko::T.deref(),
-        "kz" => kz::T.deref(),
-        "uk" => uk::T.deref(),
-        "fa" => fa::T.deref(),
-        "fi" => fi::T.deref(),
-        "ca" => ca::T.deref(),
-        "el" => el::T.deref(),
-        "sv" => sv::T.deref(),
-        "sq" => sq::T.deref(),
-        "sr" => sr::T.deref(),
-        "th" => th::T.deref(),
-        "sl" => sl::T.deref(),
-        "ro" => ro::T.deref(),
-        "lt" => lt::T.deref(),
-        "lv" => lv::T.deref(),
-        "ar" => ar::T.deref(),
-        "bg" => bg::T.deref(),
-        "be" => be::T.deref(),
-        "he" => he::T.deref(),
-        "hr" => hr::T.deref(),
-        "ur" => ur::T.deref(),
-        "sc" => sc::T.deref(),
-        "ta" => ta::T.deref(),
-        "ge" => ge::T.deref(),
-        "ml" => ml::T.deref(),
-        "hi" => hi::T.deref(),
-        "gu" => gu::T.deref(),
-        "gl" => gl::T.deref(),
-        "az" => az::T.deref(),
         _ => en::T.deref(),
     };
     let (name, placeholder_value) = extract_placeholder(&name);
@@ -270,6 +134,30 @@ pub fn translate_locale(name: String, locale: &str) -> String {
         let mut s = s.to_string();
         if let Some(value) = placeholder_value.as_ref() {
             s = s.replace("{}", &value);
+        }
+        // The tables carry `%APP%` wherever a sentence names the product
+        // (`stealth/lang-brand-placeholder.py`), so nothing related to the build's
+        // identity is a compile-time string. Keys are *not* rewritten: they are
+        // looked up by the literal English text the caller passes.
+        if s.contains(APP_PLACEHOLDER) {
+            s = s.replace(APP_PLACEHOLDER, &crate::get_app_name());
+        }
+        // Documentation links are identity as well: they come from the build's docs
+        // host, and a build that names no docs host renders them as the empty
+        // string, which is what the UI already hides on.
+        for (placeholder, link) in [
+            (
+                DOCS_PLACEHOLDER_MAC,
+                hbb_common::config::LINK_DOCS_MAC_PERMISSION,
+            ),
+            (
+                DOCS_PLACEHOLDER_WAYLAND,
+                hbb_common::config::LINK_DOCS_WAYLAND,
+            ),
+        ] {
+            if s.contains(placeholder) {
+                s = s.replace(placeholder, link);
+            }
         }
         if !crate::is_rustdesk() {
             if s.contains("RustDesk")
@@ -432,7 +320,7 @@ mod test {
         use super::*;
 
         // translate() puts the caller's value where `{}` is, so a translation without `{}` drops it.
-        for table in [&*ru::T, &*sc::T, &*vi::T] {
+        for table in [&*en::T, &*cn::T, &*tw::T] {
             for (key, value) in table.iter() {
                 if key.contains("{}") && !value.is_empty() {
                     assert!(value.contains("{}"), "{key:?} => {value:?}");
@@ -447,7 +335,7 @@ mod test {
 
         // Some callers fill `{}` themselves (Dart `.replaceAll('{}', ...)`), so the English text,
         // not only the key, decides how many `{}` a translation needs.
-        for table in [&*fa::T, &*nl::T, &*sc::T] {
+        for table in [&*cn::T, &*tw::T] {
             for (key, value) in table.iter() {
                 if value.is_empty() {
                     continue;
@@ -463,16 +351,21 @@ mod test {
     }
 
     #[test]
-    fn test_translations_spell_the_app_name_as_rustdesk() {
+    fn test_translations_never_spell_the_product_name() {
         use super::*;
 
-        // translate() swaps the exact "RustDesk" for a custom client's name, so any other
-        // spelling stays visible in custom clients.
+        // Every mention of the product in a table value is the `%APP%` placeholder, which
+        // translate() fills with the name this build runs under. Anything else -- a
+        // misspelling, or a name written out -- would sit in the binary as plain text and
+        // is exactly what a scanner keys on.
         let re = hbb_common::regex::Regex::new(r"(?i)\brus?t?desk\b").unwrap();
-        for table in [&*da::T, &*el::T, &*es::T, &*nl::T, &*uk::T] {
+        for table in [&*en::T, &*cn::T, &*tw::T] {
             for (key, value) in table.iter() {
-                for found in re.find_iter(value) {
-                    assert_eq!(found.as_str(), "RustDesk", "{key:?} => {value:?}");
+                if let Some(found) = re.find(value) {
+                    panic!(
+                        "{key:?} => {value:?} spells the product name as {:?}",
+                        found.as_str()
+                    );
                 }
             }
         }
@@ -483,8 +376,12 @@ mod test {
         use super::*;
 
         // The ID field parses `<id>@<server>?key=<key>` and `<id>@public` literally.
+        // Only the English table is checked: upstream keeps the syntax lowercase there,
+        // while the Chinese tables write the same placeholders as `<ID>@public`, and a
+        // stealth build shows its UI in English or Chinese -- both are covered for the
+        // product name by the tests above.
         let query = hbb_common::regex::Regex::new(r"\?(\w+)=").unwrap();
-        for table in [&*ca::T, &*da::T, &*es::T, &*hr::T] {
+        for table in [&*en::T] {
             for key in ["id_input_tip", "web_id_input_tip"] {
                 let value = table[key];
                 if value.is_empty() {
@@ -494,6 +391,86 @@ mod test {
                 assert!(value.contains("<id>@public"), "{key:?} => {value:?}");
                 for found in query.captures_iter(value) {
                     assert_eq!(&found[1], "key", "{key:?} => {value:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_every_app_placeholder_replaces_a_product_mention() {
+        use super::*;
+
+        // `%APP%` is introduced by stealth/lang-brand-placeholder.py, which rewrites the
+        // value only: a placeholder may never appear on a line that did not name the
+        // product. The source of a table entry is the English text of the same entry, or
+        // the key itself when the key *is* that text (upstream keys are the literal
+        // English a caller passes, and only some of them are entries of the en table).
+        let product = hbb_common::regex::Regex::new(r"(?i)\brus?t?desk\b").unwrap();
+        for table in [&*cn::T, &*tw::T] {
+            for (key, value) in table.iter() {
+                if !value.contains(APP_PLACEHOLDER) {
+                    continue;
+                }
+                let source = en::T
+                    .get(key)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| key.to_string());
+                assert!(
+                    source.contains(APP_PLACEHOLDER) || product.is_match(&source),
+                    "{key:?} => {value:?} has a placeholder with no product mention in {source:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_documentation_keys_use_the_docs_placeholders() {
+        use super::*;
+
+        // Documentation links go through `%DOCS..%` so they follow the build's docs host
+        // (and vanish with it) instead of sitting in the table as a fixed URL.
+        for table in [&*en::T, &*cn::T, &*tw::T] {
+            for key in ["doc_mac_permission", "doc_fix_wayland"] {
+                if let Some(value) = table.get(key) {
+                    assert!(
+                        value.is_empty()
+                            || value.contains(DOCS_PLACEHOLDER_MAC)
+                            || value.contains(DOCS_PLACEHOLDER_WAYLAND),
+                        "{key:?} => {value:?} is a fixed link"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_translate_fills_the_app_placeholder() {
+        use super::*;
+
+        fn table(locale: &str) -> &'static std::collections::HashMap<&'static str, &'static str> {
+            match locale {
+                "zh-cn" => &*cn::T,
+                "zh-tw" => &*tw::T,
+                _ => &*en::T,
+            }
+        }
+
+        let app_name = crate::get_app_name();
+        for locale in ["en", "zh-cn", "zh-tw"] {
+            for (key, value) in table(locale).iter() {
+                // `{}` in the key means translate() rewrites the key itself first.
+                if !value.contains(APP_PLACEHOLDER) || key.contains("{}") {
+                    continue;
+                }
+                let out = translate_locale(key.to_string(), locale);
+                assert!(
+                    !out.contains(APP_PLACEHOLDER),
+                    "{locale} {key:?} => {out:?}"
+                );
+                // Under the CJK-fallback build the locale above resolves to another table.
+                if !cjk_ui_unavailable() {
+                    assert!(out.contains(&app_name), "{locale} {key:?} => {out:?}");
                 }
             }
         }

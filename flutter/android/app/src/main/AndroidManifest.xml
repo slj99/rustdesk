@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Identity comes from the build: `${appLabel}`, `${inputLabel}` and
+    `${uniLinkScheme}` are `app/build.gradle` manifest placeholders, and
+    `${applicationId}` is gradle's own. Nothing here spells the product name, and
+    the `package=` attribute is gone with it -- the AGP namespace in
+    `app/build.gradle` is what the relative `.MainService` names resolve against.
+-->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="com.carriez.flutter_hbb">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
@@ -18,6 +24,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Stealth: re-arms the host through AlarmManager; see KeepAliveReceiver. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <queries>
         <intent>
@@ -29,7 +37,7 @@
     <application
         android:name=".MainApplication"
         android:icon="@mipmap/ic_launcher"
-        android:label="RustDesk"
+        android:label="${appLabel}"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true">
 
@@ -41,7 +49,23 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <!--ACTION_BOOT_COMPLETED for debug test on no root device-->
-                <action android:name="com.carriez.flutter_hbb.DEBUG_BOOT_COMPLETED" />
+                <action android:name="${applicationId}.DEBUG_BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+            Stealth keep-alive. `MainService` schedules this broadcast with
+            AlarmManager, which the framework delivers even after the process was
+            killed (unlike a Handler timer), so a host that an aggressive battery
+            manager or a manual force-stop took down comes back on its own.
+            App-internal action, hence exported=false.
+        -->
+        <receiver
+            android:name=".KeepAliveReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="${applicationId}.KEEP_ALIVE" />
             </intent-filter>
         </receiver>
 
@@ -49,7 +73,7 @@
             android:name=".InputService"
             android:enabled="true"
             android:exported="false"
-            android:label="RustDesk Input"
+            android:label="${inputLabel}"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -79,7 +103,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="rustdesk" />
+                <data android:scheme="${uniLinkScheme}" />
             </intent-filter>
         </activity>
 

@@ -4,9 +4,12 @@ This is the only moment anything may appear on screen; after it the machine is
 headless: no window, no tray icon, no taskbar entry, no logo.
 
   powershell -ExecutionPolicy Bypass -File stealth\deploy-windows.ps1 -Password S3cret-pw
-  ... -Exe "C:\Program Files\RustDesk\rustdesk.exe" -Id 123456789 -Server rustdesk.example.com -Task
+  ... -App DeskRelay -Exe "C:\Program Files\DeskRelay\DeskRelay.exe" -Id 123456789 -Server rs.example.com -Task
 
 -Password  permanent password the controller must type (required)
+-App       identity of this build: the install directory (%ProgramFiles%\<App>) and the
+           Windows service name both come from RUSTDESK_STEALTH_APP_NAME (stealth/README.md
+           2.1). `-ProductName` is the old spelling of this parameter and still works.
 -Id        fixed remote id (optional, otherwise the id is generated)
 -Server    self-hosted rendezvous/relay host (optional)
 -Key       public key of that server (optional, the relay handshake needs it)
@@ -18,12 +21,12 @@ headless: no window, no tray icon, no taskbar entry, no logo.
 param(
     [string]$Exe = '',
     [Parameter(Mandatory = $false)][string]$Password = '',
+    [Alias('ProductName')][string]$App = 'rustdesk',
     [string]$Id = '',
     [string]$Server = '',
     [string]$Key = '',
     [string]$Api = '',
     [string]$Relay = '',
-    [string]$ProductName = 'rustdesk',
     [switch]$Task,
     [switch]$Status
 )
@@ -36,19 +39,35 @@ if (-not $elevated) {
     throw 'Run this script from an elevated (Administrator) PowerShell.'
 }
 
-if (-not $Exe) {
-    $candidate = Join-Path $env:ProgramFiles "$ProductName\$ProductName.exe"
-    if (-not (Test-Path $candidate)) {
-        $candidate = Join-Path $env:ProgramFiles "RustDesk\rustdesk.exe"
+# The installed copy, wherever this build put it: the directory is named after the
+# build, the file inside it is not necessarily (a flutter build ships `rustdesk.exe`
+# whatever the identity says, see stealth/README.md §7).
+function Find-InstalledExe {
+    param([string]$Dir)
+    foreach ($name in @("$App.exe", 'rustdesk.exe')) {
+        $p = Join-Path $Dir $name
+        if (Test-Path $p) { return $p }
     }
-    if (-not (Test-Path $candidate)) {
+    Get-ChildItem -Path $Dir -Filter '*.exe' -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+
+$installDir = Join-Path $env:ProgramFiles $App
+if (-not $Exe) {
+    $candidate = Find-InstalledExe -Dir $installDir
+    if (-not $candidate -and $App -ne 'rustdesk') {
+        # an older build of this script's tree installed under the upstream name
+        $candidate = Find-InstalledExe -Dir (Join-Path $env:ProgramFiles 'RustDesk')
+    }
+    if (-not $candidate) {
         # not installed yet: use the freshly built one if it exists
-        $built = Join-Path $root 'flutter\build\windows\x64\runner\Release\rustdesk.exe'
-        if (Test-Path $built) { $candidate = $built }
+        $built = Join-Path $root 'flutter\build\windows\x64\runner\Release'
+        $candidate = Find-InstalledExe -Dir $built
     }
     $Exe = $candidate
 }
-if (-not (Test-Path $Exe)) { throw "rustdesk.exe not found: $Exe (pass -Exe)" }
+if (-not $Exe) { throw "no executable found for app '$App' (pass -Exe)" }
+if (-not (Test-Path $Exe)) { throw "executable not found: $Exe (pass -Exe)" }
 
 function Invoke-Rd([string[]]$args) {
     Write-Host "> `"$Exe`" $($args -join ' ')"
@@ -64,12 +83,12 @@ if ($Status) {
 if (-not $Password) { throw '-Password is required (the permanent password used to connect)' }
 
 # 1. install (silent, no UI) + boot service
-if (-not (Get-Service -Name $ProductName -ErrorAction SilentlyContinue)) {
+if (-not (Get-Service -Name $App -ErrorAction SilentlyContinue)) {
     Invoke-Rd @('--silent-install')
     Start-Sleep -Seconds 3
     # from now on talk to the installed copy (the CLI requires the installed config)
-    $installed = Join-Path $env:ProgramFiles "$ProductName\$ProductName.exe"
-    if (Test-Path $installed) { $Exe = $installed }
+    $installed = Find-InstalledExe -Dir $installDir
+    if ($installed) { $Exe = $installed }
 }
 
 # 2. self-hosted rendezvous/relay server + its public key, optional.
@@ -98,7 +117,7 @@ Invoke-Rd @('--stealth', 'authorize', '--password', $Password)
 
 # 5. belt and braces: also start the background server at every logon
 if ($Task) {
-    $taskName = "$ProductName-stealth"
+    $taskName = "$App-stealth"
     schtasks /Create /TN $taskName /TR "`"$Exe`" --server" /SC ONLOGON /RL HIGHEST /F | Out-Null
     Write-Host "scheduled task created: $taskName"
 }
@@ -106,8 +125,11 @@ if ($Task) {
 Write-Host ''
 Write-Host '=== stealth state ==='
 Invoke-Rd @('--stealth', 'status')
+Write-Host '=== watchdogs (two processes that watch each other) ==='
+Invoke-Rd @('--stealth', 'guard', 'status')
 Write-Host '=== id (give this to the controller) ==='
 Invoke-Rd @('--get-id')
 Write-Host ''
 Write-Host 'Nothing else will ever open on this screen. Connect with:'
-Write-Host "  rustdesk <id>   password: $Password"
+$idText = if ($Id) { $Id } else { '<the id printed above>' }
+Write-Host "  <controller> $idText   password: $Password"

@@ -428,20 +428,18 @@ pub fn core_main() -> Option<CoreMainAction> {
             return None;
         } else if args[0] == "--stealth" {
             let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
-            let mutating = matches!(
-                sub,
-                "on" | "off"
-                    | "Y"
-                    | "N"
-                    | "authorize"
-                    | "allow-ui"
-                    | "deny-ui"
-                    | "allow-client"
-                    | "deny-client"
-                    | "server"
-                    | "pin"
-                    | "reset"
-            );
+            let mutating = match sub {
+                "on" | "off" | "Y" | "N" | "authorize" | "allow-ui" | "deny-ui"
+                | "allow-client" | "deny-client" | "server" | "pin" | "reset" => true,
+                // `--stealth guard on|off` writes the watchdog switch; a bare `guard`,
+                // `guard <slot>` and `guard status` only read it or *become* the
+                // watchdog, which changes nothing.
+                crate::stealth::SUBCOMMAND_GUARD => matches!(
+                    args.get(2).map(|s| s.as_str()),
+                    Some("on" | "off" | "Y" | "N" | "n")
+                ),
+                _ => false,
+            };
             if mutating && is_cli_setting_change_disabled() {
                 println!("Settings are disabled!");
                 return None;
@@ -462,6 +460,13 @@ pub fn core_main() -> Option<CoreMainAction> {
             return None;
         } else if args[0] == "--server" {
             log::info!("start --server with user {}", crate::username());
+            // A stealth machine watches itself, and this is the process that runs
+            // in the user session on every kind of deployment, so it is the one
+            // that leaves the watchdogs behind. `ensure_guard()` itself declines
+            // when the mode is off, when the machine was never authorized, or when
+            // the watchdogs were switched off.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            crate::stealth::ensure_guard();
             #[cfg(target_os = "linux")]
             {
                 hbb_common::allow_err!(crate::platform::check_autostart_config());

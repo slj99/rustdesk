@@ -99,6 +99,13 @@ if ($Restore) {
             Replace-File $rel 'blank.png'
         }
     }
+    # the version resource is backed up by the -NeutralizeVersionInfo branch below, so
+    # a restore that left it rewritten would leave the tree dirtier than it found it
+    $bakRc = Join-Path $backup 'flutter\windows\runner\Runner.rc'
+    if (Test-Path $bakRc) {
+        Copy-Item -Force $bakRc (Join-Path $root 'flutter\windows\runner\Runner.rc')
+        Write-Host 'restored  flutter\windows\runner\Runner.rc'
+    }
     Write-Host 'restore done'
     return
 }

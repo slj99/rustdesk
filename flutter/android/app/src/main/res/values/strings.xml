@@ -1,5 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Strings shown by the system (settings screens, the accessibility service
+    entry). The launcher label is not here: `app/build.gradle` puts it in the
+    manifest as `${appLabel}` from the build's identity, so no text in this file
+    may name the product.
+-->
 <resources>
-    <string name="app_name">RustDesk</string>
-    <string name="accessibility_service_description">Allow other devices to control your phone using virtual touch, when RustDesk screen sharing is established</string>
-    <string name="foreground_service_special_use_subtype">Keeps the RustDesk remote desktop host available for authorized unattended connections and foreground notifications without starting screen capture before user approval.</string>
+    <string name="accessibility_service_description">Allow other devices to control this phone using virtual touch, when a remote screen sharing session is established</string>
+    <string name="foreground_service_special_use_subtype">Keeps the remote desktop host available for authorized unattended connections and foreground notifications without starting screen capture before user approval.</string>
 </resources>
