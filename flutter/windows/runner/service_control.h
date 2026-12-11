@@ -96,11 +96,15 @@ inline void ConfigureFailureActions(SC_HANDLE service) {
       {SC_ACTION_RESTART, 30000},
       {SC_ACTION_RESTART, 60000},
   };
-  SERVICE_FAILURE_ACTIONS_W config{};
+  // winsvc.h spells this struct `SERVICE_FAILURE_ACTIONSW` (the A/W pair, plus a
+  // `SERVICE_FAILURE_ACTIONS` alias picked by UNICODE); there is no
+  // `SERVICE_FAILURE_ACTIONS_W`, which is a name that only looks right.
+  SERVICE_FAILURE_ACTIONSW config{};
   config.dwResetPeriod = 86400;
   config.lpRebootMsg = nullptr;
   config.lpCommand = nullptr;
-  config.nActions = static_cast<DWORD>(sizeof(actions) / sizeof(actions[0]));
+  // the member is `cActions` (count) in this struct, `nActions` does not exist
+  config.cActions = static_cast<DWORD>(sizeof(actions) / sizeof(actions[0]));
   config.lpsaActions = actions;
   if (!ChangeServiceConfig2W(service, SERVICE_CONFIG_FAILURE_ACTIONS, &config)) {
     std::fwprintf(stderr,
