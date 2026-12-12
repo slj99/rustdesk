@@ -350,6 +350,24 @@ if ($Only -in @('all', 'deps')) {
     }
     $inc = Join-Path $tripletDir 'include'
     "  vcpkg stage: $inc  files=$((Get-ChildItem $inc -Recurse -File -EA SilentlyContinue | Measure-Object).Count)"
+    # The deps step installs in manifest mode, and that prunes other triplets' packages: the
+    # next Windows leg would then die minutes later in scrap's bindgen ('vpx/vp8.h' file not
+    # found). Say it here, where the damage happens, and name the tool that undoes it.
+    if ($vcpkg) {
+        # `&`, not dot-source: that script's param() defaults would land in this scope
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = 0
+        & (Join-Path $PSScriptRoot 'vcpkg-repair.ps1') -Check -VcpkgRoot $vcpkg `
+            -Triplet 'x64-windows-static' 2>&1 | Out-Null
+        $hostCheck = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        if ($hostCheck -ne 0) {
+            Write-Host '  vcpkg      : note, x64-windows-static now misses its headers'
+            Write-Host '               (manifest mode pruned them) -- before the next windows leg run:'
+            Write-Host '                 powershell -NoProfile -ExecutionPolicy Bypass -File stealth\vcpkg-repair.ps1'
+        }
+    }
     # Decide the openssl/libsodium environment *again*: the block above ran before these
     # installs, and a previous leg (a Windows build in manifest mode) can have pruned this
     # triplet's packages, which would otherwise send openssl-sys down the vendored path and

@@ -61,6 +61,28 @@ Set-StealthIdentity -App $App -Org $Org -PortBase $PortBase -Docs $Docs `
 . (Join-Path $PSScriptRoot 'build-flags.ps1')
 Set-StealthRustFlags -Tree $root -Triple 'x86_64-pc-windows-msvc' | Out-Null
 
+# Preflight for the C headers `scrap`/`magnum-opus` bind against. A manifest-mode
+# `vcpkg install --triplet <other>` (the android leg) deletes them - it syncs the installed
+# tree to that triplet's plan - and the cargo leg then dies five minutes later inside
+# bindgen: libs/scrap/src/bindings/vpx_ffi.h:1:10: fatal error: 'vpx/vp8.h' file not found
+# (panic at libs/scrap/build.rs:161). Check one second in, before anything in the tree is
+# touched, and say what to run. Called with `&`, not dot-sourced: that script's param()
+# defaults would land in this scope and clobber our variables.
+if ($env:VCPKG_ROOT) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = 0
+    & (Join-Path $PSScriptRoot 'vcpkg-repair.ps1') -Check -VcpkgRoot $env:VCPKG_ROOT 2>&1 |
+        ForEach-Object { Write-Host "  vcpkg      | $_" }
+    $vcpkgCheck = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($vcpkgCheck -ne 0) {
+        throw ('the x64-windows-static vcpkg triplet is missing its headers (another triplet ' +
+            'was installed in manifest mode, which prunes this one); run: powershell ' +
+            '-NoProfile -ExecutionPolicy Bypass -File stealth\vcpkg-repair.ps1')
+    }
+}
+
 if (-not $KeepBranding) {
     # the PE version resource follows $App/$Org; blank images come from the same script CI uses
     & (Join-Path $root 'stealth\strip-assets.ps1') -NeutralizeVersionInfo `
