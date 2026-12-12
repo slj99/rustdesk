@@ -1,10 +1,10 @@
 use super::{FileDirectory, FileEntry, FileType};
-use hbb_common::{anyhow::anyhow, bail, ResultType};
+use hostbase::{anyhow::anyhow, bail, ResultType};
 use serde_derive::Deserialize;
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
 
-pub const ROOT: &str = "/@rustdesk/";
+pub const ROOT: &str = "/@hostcore/";
 type Request = Box<dyn Fn(&str) -> ResultType<String> + Send + Sync>;
 static BACKEND: OnceLock<Request> = OnceLock::new();
 
@@ -253,7 +253,7 @@ pub(super) async fn open(
         let digest = metadata
             .is_file()
             .then(|| (metadata.mtime().max(0) as u64, metadata.len()));
-        Ok::<_, hbb_common::anyhow::Error>((file, descriptor, digest))
+        Ok::<_, hostbase::anyhow::Error>((file, descriptor, digest))
     })
     .await??;
     Ok((tokio::fs::File::from_std(file), descriptor, digest))

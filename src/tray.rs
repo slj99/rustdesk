@@ -2,8 +2,8 @@ use crate::client::translate;
 #[cfg(windows)]
 use crate::ipc::Data;
 #[cfg(windows)]
-use hbb_common::tokio;
-use hbb_common::{allow_err, log};
+use hostbase::tokio;
+use hostbase::{allow_err, log};
 use base::config::keys;
 use std::sync::{Arc, Mutex};
 #[cfg(windows)]
@@ -27,9 +27,9 @@ pub fn start_tray() {
     allow_err!(make_tray());
 }
 
-fn make_tray() -> hbb_common::ResultType<()> {
+fn make_tray() -> hostbase::ResultType<()> {
     // https://github.com/tauri-apps/tray-icon/blob/dev/examples/tao.rs
-    use hbb_common::anyhow::Context;
+    use hostbase::anyhow::Context;
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
     use tray_icon::{
         menu::{Menu, MenuEvent, MenuItem},
@@ -276,7 +276,7 @@ async fn start_query_session_count(sender: std::sync::mpsc::Sender<Data>) {
     let mut last_count = 0;
     loop {
         if let Ok(mut c) = crate::ipc::connect(1000, "").await {
-            let mut timer = crate::rustdesk_interval(tokio::time::interval(Duration::from_secs(1)));
+            let mut timer = crate::hostcore_interval(tokio::time::interval(Duration::from_secs(1)));
             loop {
                 tokio::select! {
                     res = c.next() => {
@@ -302,7 +302,7 @@ async fn start_query_session_count(sender: std::sync::mpsc::Sender<Data>) {
                 }
             }
         }
-        hbb_common::sleep(1.).await;
+        hostbase::sleep(1.).await;
     }
 }
 

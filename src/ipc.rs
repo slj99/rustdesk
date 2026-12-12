@@ -43,8 +43,8 @@ use bytes::Bytes;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use clipboard::ClipboardFile;
 #[cfg(target_os = "linux")]
-use hbb_common::anyhow;
-use hbb_common::{
+use hostbase::anyhow;
+use hostbase::{
     allow_err, bail, bytes,
     bytes_codec::BytesCodec,
     config::{self, Config, Config2},
@@ -469,7 +469,7 @@ pub enum Data {
     /// Empty data is supported. The IPC connection uses `BytesCodec` with `raw=false` (default),
     /// which prefixes each frame with a length header. So `send_raw(Bytes::new())` sends a
     /// 1-byte frame (length=0), and `next_raw()` correctly returns an empty `BytesMut`.
-    /// See `libs/hbb_common/src/bytes_codec.rs` test `test_codec2` for verification.
+    /// See `libs/hostbase/src/bytes_codec.rs` test `test_codec2` for verification.
     FileBlockFromCM {
         id: i32,
         file_num: i32,
@@ -866,7 +866,7 @@ impl Drop for CheckIfRestart {
             || self.api_server != Config::get_option("api-server")
         {
             if allow_insecure_tls_fallback_changed {
-                hbb_common::tls::reset_tls_cache();
+                hostbase::tls::reset_tls_cache();
             }
             RendezvousMediator::restart();
         }
@@ -917,7 +917,7 @@ async fn handle(data: Data, stream: &mut Connection) {
                     std::fs::remove_file(&Config::ipc_path("")).ok();
                     #[cfg(target_os = "linux")]
                     {
-                        hbb_common::sleep((crate::platform::SERVICE_INTERVAL * 2) as f32 / 1000.0)
+                        hostbase::sleep((crate::platform::SERVICE_INTERVAL * 2) as f32 / 1000.0)
                             .await;
                         // https://github.com/rustdesk/rustdesk/discussions/9254
                         crate::run_me::<&str>(vec!["--no-server"]).ok();
@@ -925,7 +925,7 @@ async fn handle(data: Data, stream: &mut Connection) {
                     #[cfg(target_os = "macos")]
                     {
                         // our launchagent interval is 1 second
-                        hbb_common::sleep(1.5).await;
+                        hostbase::sleep(1.5).await;
                         std::process::Command::new("open")
                             .arg("-n")
                             .arg(&format!("/Applications/{}.app", crate::get_app_name()))
@@ -933,7 +933,7 @@ async fn handle(data: Data, stream: &mut Connection) {
                             .ok();
                     }
                     // leave above open a little time
-                    hbb_common::sleep(0.3).await;
+                    hostbase::sleep(0.3).await;
                     // in case below exit failed
                     crate::platform::quit_gui();
                 }
@@ -1032,7 +1032,7 @@ async fn handle(data: Data, stream: &mut Connection) {
                 } else if name == "hide_cm" {
                     value = if crate::hbbs_http::sync::is_pro() || crate::common::is_custom_client()
                     {
-                        Some(hbb_common::password_security::hide_cm().to_string())
+                        Some(hostbase::password_security::hide_cm().to_string())
                     } else {
                         None
                     };
@@ -1330,7 +1330,7 @@ async fn handle(data: Data, stream: &mut Connection) {
                 // request brings back.
                 #[cfg(target_os = "linux")]
                 allow_err!(
-                    hbb_common::tokio::task::spawn_blocking(
+                    hostbase::tokio::task::spawn_blocking(
                         scrap::wayland::pipewire::close_session
                     )
                     .await
@@ -1390,7 +1390,7 @@ async fn handle(data: Data, stream: &mut Connection) {
             }
         },
         Data::ControlPermissionsRemoteModify(_) => {
-            use hbb_common::rendezvous_proto::control_permissions::Permission;
+            use hostbase::rendezvous_proto::control_permissions::Permission;
             let state =
                 crate::server::get_control_permission_state(Permission::remote_modify, true);
             allow_err!(
@@ -1401,7 +1401,7 @@ async fn handle(data: Data, stream: &mut Connection) {
         }
         #[cfg(target_os = "windows")]
         Data::FileTransferEnabledState(_) => {
-            use hbb_common::rendezvous_proto::control_permissions::Permission;
+            use hostbase::rendezvous_proto::control_permissions::Permission;
             let state = crate::server::get_control_permission_state(Permission::file, false);
             let enabled = state.unwrap_or_else(|| {
                 crate::server::Connection::is_permission_enabled_locally(
@@ -1420,13 +1420,13 @@ async fn handle(data: Data, stream: &mut Connection) {
 
 #[cfg(target_os = "windows")]
 pub(crate) fn generate_one_time_ipc_token() -> ResultType<String> {
-    use hbb_common::rand::{rngs::OsRng, RngCore as _};
+    use hostbase::rand::{rngs::OsRng, RngCore as _};
     use std::fmt::Write as _;
 
     let mut random_bytes = [0u8; IPC_TOKEN_RANDOM_BYTES];
     let mut rng = OsRng;
     rng.try_fill_bytes(&mut random_bytes).map_err(|err| {
-        hbb_common::anyhow::anyhow!(
+        hostbase::anyhow::anyhow!(
             "failed to generate portable service ipc token from OsRng: {}",
             err
         )
@@ -1556,8 +1556,8 @@ fn select_server_uid_for_user_main_ipc(
 fn running_server_uids_for_current_exe() -> ResultType<Vec<u32>> {
     let current_exe = std::env::current_exe()?;
     let current_exe_path = std::fs::canonicalize(&current_exe)?;
-    let current_pid = hbb_common::sysinfo::Pid::from_u32(std::process::id());
-    let mut sys = hbb_common::sysinfo::System::new();
+    let current_pid = hostbase::sysinfo::Pid::from_u32(std::process::id());
+    let mut sys = hostbase::sysinfo::System::new();
     sys.refresh_processes();
     let mut server_uids = Vec::new();
     for process in sys.processes().values() {
@@ -1612,7 +1612,7 @@ pub async fn connect(ms_timeout: u64, postfix: &str) -> ResultType<ConnectionTmp
         }
         let use_user_main_ipc = USE_USER_MAIN_IPC.with(|use_user_main| use_user_main.get());
         let is_root_main_ipc =
-            unsafe { hbb_common::libc::geteuid() == 0 } && postfix.is_empty() && use_user_main_ipc;
+            unsafe { hostbase::libc::geteuid() == 0 } && postfix.is_empty() && use_user_main_ipc;
         if is_root_main_ipc {
             let uid = user_main_ipc_server_uid()?;
             return unix_credentials::verified_main(ms_timeout, uid).await;
@@ -1867,7 +1867,7 @@ async fn set_data_async(data: &Data) -> ResultType<()> {
     const TIMEOUT_MS: u64 = 1_000;
     let mut c = connect(TIMEOUT_MS, "").await?;
     #[cfg(target_os = "macos")]
-    if unsafe { hbb_common::libc::geteuid() } != 0 && crate::platform::is_installed() {
+    if unsafe { hostbase::libc::geteuid() } != 0 && crate::platform::is_installed() {
         return c.send_after_main_listener_ready(data, TIMEOUT_MS).await;
     }
     c.send(data).await
@@ -2027,7 +2027,7 @@ pub async fn trusted_devices(request: authority::Request) -> ResultType<String> 
         .await?;
     let response = match connection.next_timeout(TIMEOUT_MS).await? {
         Some(Data::TrustedDeviceResponse(result)) => {
-            match result.map_err(|error| hbb_common::anyhow::anyhow!(error))? {
+            match result.map_err(|error| hostbase::anyhow::anyhow!(error))? {
                 authority::Response::Devices(devices) if list => devices,
                 authority::Response::Done if !list => String::new(),
                 _ => bail!("Invalid trusted-device management response"),
@@ -2046,7 +2046,7 @@ pub async fn trusted_devices(request: authority::Request) -> ResultType<String> 
 async fn sync_security_config_from_server(
     connection: &mut ConnectionTmpl<ConnClient>,
 ) -> ResultType<()> {
-    use hbb_common::anyhow::Context;
+    use hostbase::anyhow::Context;
 
     const TIMEOUT_MS: u64 = 1000;
     // MSI removal can reactivate this user copy without running our uninstall hooks.
@@ -2435,7 +2435,7 @@ pub async fn update_controlling_session_count(count: usize) -> ResultType<()> {
 #[tokio::main(flavor = "current_thread")]
 pub async fn get_terminal_session_count() -> ResultType<usize> {
     let timeout_ms = 1_000;
-    let effective_uid = unsafe { hbb_common::libc::geteuid() as u32 };
+    let effective_uid = unsafe { hostbase::libc::geteuid() as u32 };
     let candidate_uids = terminal_count_candidate_uids(effective_uid);
     let mut last_err: Option<anyhow::Error> = None;
     for candidate_uid in candidate_uids {

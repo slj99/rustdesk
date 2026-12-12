@@ -1,5 +1,5 @@
 use super::{AudioHandler, Instant, Ordering, ResultType};
-use hbb_common::log;
+use hostbase::log;
 
 impl AudioHandler {
     pub(in crate::client) fn cancel_pending_playback(&mut self) -> bool {

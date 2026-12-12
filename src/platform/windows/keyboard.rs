@@ -33,7 +33,7 @@ pub(crate) fn handle_unicode_packet(event: &Event, decoder: &mut UnicodePacket) 
             }
             Ok(None) => {}
             Err(err) => {
-                hbb_common::throttled_log!(ERROR_LOG_INTERVAL, warn, "{err}");
+                hostbase::throttled_log!(ERROR_LOG_INTERVAL, warn, "{err}");
             }
         }
     }

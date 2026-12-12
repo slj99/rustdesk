@@ -10,8 +10,8 @@ use serde_json::{json, Map, Value};
 
 use base::{config::keys, message_proto::*};
 #[cfg(not(target_os = "ios"))]
-use hbb_common::whoami;
-use hbb_common::{
+use hostbase::whoami;
+use hostbase::{
     allow_err,
     anyhow::{anyhow, Context},
     async_recursion::async_recursion,
@@ -125,7 +125,7 @@ impl Drop for SimpleCallOnReturn {
 /// `sodium_init()` chooses libsodium's implementations, so it runs before anything else uses the
 /// library: a later call swaps Poly1305 under a computation another thread is in the middle of.
 pub fn init_sodium() {
-    if hbb_common::sodiumoxide::init().is_err() {
+    if hostbase::sodiumoxide::init().is_err() {
         log::error!("Failed to initialize libsodium");
     }
 }
@@ -152,19 +152,19 @@ pub fn set_server_running(b: bool) {
 
 #[inline]
 pub fn is_support_multi_ui_session(ver: &str) -> bool {
-    is_support_multi_ui_session_num(hbb_common::get_version_number(ver))
+    is_support_multi_ui_session_num(hostbase::get_version_number(ver))
 }
 
 #[inline]
 pub fn is_support_multi_ui_session_num(ver: i64) -> bool {
-    ver >= hbb_common::get_version_number(MIN_VER_MULTI_UI_SESSION)
+    ver >= hostbase::get_version_number(MIN_VER_MULTI_UI_SESSION)
 }
 
 /// Peers from the 1.5.0 release name a cursor by `cursor_content_id`; older ones by the
 /// platform handle, which apps mint anew for the same shape.
 #[inline]
 pub fn is_peer_naming_cursors_by_content(ver: i64) -> bool {
-    ver >= hbb_common::get_version_number("1.5.0")
+    ver >= hostbase::get_version_number("1.5.0")
 }
 
 /// One id per cursor look, however many handles a platform gives it. Held to 53 bits: the web
@@ -181,41 +181,41 @@ pub fn cursor_content_id(width: i32, height: i32, hotx: i32, hoty: i32, colors: 
 #[inline]
 #[cfg(feature = "unix-file-copy-paste")]
 pub fn is_support_file_copy_paste(ver: &str) -> bool {
-    is_support_file_copy_paste_num(hbb_common::get_version_number(ver))
+    is_support_file_copy_paste_num(hostbase::get_version_number(ver))
 }
 
 #[inline]
 #[cfg(feature = "unix-file-copy-paste")]
 pub fn is_support_file_copy_paste_num(ver: i64) -> bool {
-    ver >= hbb_common::get_version_number("1.3.8")
+    ver >= hostbase::get_version_number("1.3.8")
 }
 
 pub fn is_support_remote_print(ver: &str) -> bool {
-    hbb_common::get_version_number(ver) >= hbb_common::get_version_number("1.3.9")
+    hostbase::get_version_number(ver) >= hostbase::get_version_number("1.3.9")
 }
 
 pub fn is_support_file_paste_if_macos(ver: &str) -> bool {
-    hbb_common::get_version_number(ver) >= hbb_common::get_version_number("1.3.9")
+    hostbase::get_version_number(ver) >= hostbase::get_version_number("1.3.9")
 }
 
 #[inline]
 pub fn is_support_screenshot(ver: &str) -> bool {
-    is_support_multi_ui_session_num(hbb_common::get_version_number(ver))
+    is_support_multi_ui_session_num(hostbase::get_version_number(ver))
 }
 
 #[inline]
 pub fn is_support_screenshot_num(ver: i64) -> bool {
-    ver >= hbb_common::get_version_number("1.4.0")
+    ver >= hostbase::get_version_number("1.4.0")
 }
 
 #[inline]
 pub fn is_support_file_transfer_resume(ver: &str) -> bool {
-    is_support_file_transfer_resume_num(hbb_common::get_version_number(ver))
+    is_support_file_transfer_resume_num(hostbase::get_version_number(ver))
 }
 
 #[inline]
 pub fn is_support_file_transfer_resume_num(ver: i64) -> bool {
-    ver >= hbb_common::get_version_number("1.4.2")
+    ver >= hostbase::get_version_number("1.4.2")
 }
 
 /// Minimum server version required for relative mouse mode support.
@@ -224,12 +224,12 @@ const MIN_VERSION_RELATIVE_MOUSE_MODE: &str = "1.4.5";
 
 #[inline]
 pub fn is_support_relative_mouse_mode(ver: &str) -> bool {
-    is_support_relative_mouse_mode_num(hbb_common::get_version_number(ver))
+    is_support_relative_mouse_mode_num(hostbase::get_version_number(ver))
 }
 
 #[inline]
 pub fn is_support_relative_mouse_mode_num(ver: i64) -> bool {
-    ver >= hbb_common::get_version_number(MIN_VERSION_RELATIVE_MOUSE_MODE)
+    ver >= hostbase::get_version_number(MIN_VERSION_RELATIVE_MOUSE_MODE)
 }
 
 // is server process, with "--server" args
@@ -268,7 +268,7 @@ pub fn is_peer_path_allowed(path: &str, allow_empty: bool) -> bool {
             Ok(allowed) => allowed,
             Err(error) => {
                 const ERROR_LOG_INTERVAL: Duration = Duration::from_secs(60);
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     ERROR_LOG_INTERVAL,
                     warn,
                     "Document access denied: {}",
@@ -327,7 +327,7 @@ pub async fn is_peer_path_allowed_async(path: &str, allow_empty: bool) -> bool {
         Ok(allowed) => allowed,
         Err(error) => {
             const ERROR_LOG_INTERVAL: Duration = Duration::from_secs(60);
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 ERROR_LOG_INTERVAL,
                 error,
                 "File-transfer access check failed: {}",
@@ -971,7 +971,7 @@ pub fn hostname() -> String {
 
 #[inline]
 pub fn get_sysinfo() -> serde_json::Value {
-    use hbb_common::sysinfo::System;
+    use hostbase::sysinfo::System;
     let mut system = System::new();
     system.refresh_memory();
     system.refresh_cpu();
@@ -1018,12 +1018,12 @@ pub fn get_sysinfo() -> serde_json::Value {
 
 #[inline]
 pub fn check_port<T: std::string::ToString>(host: T, port: i32) -> String {
-    hbb_common::socket_client::check_port(host, port)
+    hostbase::socket_client::check_port(host, port)
 }
 
 #[inline]
 pub fn increase_port<T: std::string::ToString>(host: T, offset: i32) -> String {
-    hbb_common::socket_client::increase_port(host, offset)
+    hostbase::socket_client::increase_port(host, offset)
 }
 
 /// A relay uuid arrives from the network and is sent on to the relay address, so bound what it
@@ -1107,11 +1107,24 @@ pub(crate) fn release_id_from_update_url(update_url: &str) -> ResultType<String>
         bail!("Update URL has no path: {}", update_url);
     };
     let segments = segments.collect::<Vec<_>>();
+    // Which repository the releases live in is identity, not a constant: a renamed
+    // build publishes under its own name. Spelling it out as a literal would also
+    // leave the product name sitting in the binary's rodata.
+    let repo = get_app_name().to_lowercase();
     let release_id = match segments.as_slice() {
-        ["rustdesk", "rustdesk", "releases", "tag", release_id] => *release_id,
-        ["rustdesk", "rustdesk", "releases", "tag", release_id, ""] => *release_id,
+        [owner, name, "releases", "tag", release_id]
+            if *owner == repo.as_str() && *name == repo.as_str() =>
+        {
+            *release_id
+        }
+        [owner, name, "releases", "tag", release_id, ""]
+            if *owner == repo.as_str() && *name == repo.as_str() =>
+        {
+            *release_id
+        }
         _ => bail!(
-            "Update URL is not a RustDesk release tag URL: {}",
+            "Update URL is not a {} release tag URL: {}",
+            repo,
             update_url
         ),
     };
@@ -1162,7 +1175,7 @@ fn clear_software_update_url() {
 }
 
 fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
-    let resp: hbb_common::VersionCheckResponse = serde_json::from_slice(&bytes)?;
+    let resp: hostbase::VersionCheckResponse = serde_json::from_slice(&bytes)?;
     let response_url = resp.url;
     let release_id = release_id_from_update_url(&response_url)?;
     let latest_release_version = display_version_from_release_id(&release_id)?;
@@ -1185,11 +1198,11 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 }
 
 // No need to check `danger_accept_invalid_cert` for now.
-// Because the url is always `https://api.rustdesk.com/version/latest`.
+// Because the url is always `https://api.hostcore.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]
-pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+pub async fn do_check_software_update() -> hostbase::ResultType<()> {
     let (request, url) =
-        hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
+        hostbase::version_check_request(hostbase::VER_TYPE_HOSTCORE_CLIENT.to_string());
     let proxy_conf = Config::get_socks();
     let tls_url = get_url_for_tls(&url, &proxy_conf);
     let tls_type = get_cached_tls_type(tls_url);
@@ -1235,7 +1248,7 @@ pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
 
 #[inline]
 pub fn get_app_name() -> String {
-    hbb_common::config::APP_NAME.read().unwrap().clone()
+    hostbase::config::APP_NAME.read().unwrap().clone()
 }
 
 #[inline]
@@ -1243,10 +1256,10 @@ pub fn is_rustdesk() -> bool {
     // The name this build was compiled with, not the literal upstream name: a
     // stealth build that renamed itself is the "default client" for that name, in
     // the same way a custom-branded client is for its own.
-    hbb_common::config::APP_NAME
+    hostbase::config::APP_NAME
         .read()
         .unwrap()
-        .eq(hbb_common::config::DEFAULT_APP_NAME)
+        .eq(hostbase::config::DEFAULT_APP_NAME)
 }
 
 #[inline]
@@ -1258,8 +1271,8 @@ pub fn get_uri_prefix() -> String {
 pub fn get_full_name() -> String {
     format!(
         "{}.{}",
-        hbb_common::config::ORG.read().unwrap(),
-        hbb_common::config::APP_NAME.read().unwrap(),
+        hostbase::config::ORG.read().unwrap(),
+        hostbase::config::APP_NAME.read().unwrap(),
     )
 }
 
@@ -1324,7 +1337,7 @@ fn get_api_server_(api: String, custom: String) -> String {
     if !s0.is_empty() {
         let s = crate::increase_port(&s0, -2);
         if s == s0 {
-            let s = if hbb_common::is_ipv6_str(&s) && !s.starts_with('[') {
+            let s = if hostbase::is_ipv6_str(&s) && !s.starts_with('[') {
                 format!("[{s}]")
             } else {
                 s
@@ -1334,11 +1347,30 @@ fn get_api_server_(api: String, custom: String) -> String {
             return format!("http://{}", s);
         }
     }
-    "https://admin.rustdesk.com".to_owned()
+    // The upstream api host is one of the public literals in the binary, so the
+    // build names it; a build that names no public domain has no api fallback.
+    let public = public_domain();
+    if public.is_empty() {
+        String::new()
+    } else {
+        format!("https://admin.{public}")
+    }
+}
+
+/// The domain this build treats as "the public cloud", from `build.rs`. Empty in
+/// a build that has no public cloud at all.
+#[inline]
+pub fn public_domain() -> &'static str {
+    hostbase::config::DEFAULT_PUBLIC_DOMAIN
 }
 
 #[inline]
 pub fn is_public(url: &str) -> bool {
+    let domain = public_domain();
+    if domain.is_empty() {
+        // Nothing is a public server for a build that names no public domain.
+        return false;
+    }
     let parsed = url::Url::parse(url)
         .ok()
         .filter(|parsed| parsed.has_host())
@@ -1347,7 +1379,7 @@ pub fn is_public(url: &str) -> bool {
         return false;
     };
     let host = host.strip_suffix('.').unwrap_or(host);
-    host == "rustdesk.com" || host.ends_with(".rustdesk.com")
+    host == domain || host.ends_with(&format!(".{domain}"))
 }
 
 pub fn get_tcp_punch_enabled() -> bool {
@@ -1451,7 +1483,7 @@ fn should_throttle_log(url: &str) -> bool {
 macro_rules! api_log {
     ($level:ident, $url:expr, $interval:expr, $($arg:tt)+) => {{
         if should_throttle_log($url) {
-            hbb_common::throttled_log!($interval, $level, $($arg)+);
+            hostbase::throttled_log!($interval, $level, $($arg)+);
         } else {
             log::$level!($($arg)+);
         }
@@ -2093,11 +2125,11 @@ pub fn is_keyboard_mode_supported(
             if peer_platform.to_lowercase() == crate::PLATFORM_ANDROID.to_lowercase() {
                 false
             } else {
-                version_number >= hbb_common::get_version_number("1.2.0")
+                version_number >= hostbase::get_version_number("1.2.0")
             }
         }
-        KeyboardMode::Translate => version_number >= hbb_common::get_version_number("1.2.0"),
-        KeyboardMode::Auto => version_number >= hbb_common::get_version_number("1.2.0"),
+        KeyboardMode::Translate => version_number >= hostbase::get_version_number("1.2.0"),
+        KeyboardMode::Auto => version_number >= hostbase::get_version_number("1.2.0"),
     }
 }
 
@@ -2257,7 +2289,7 @@ pub fn check_process(arg: &str, same_session_id: bool) -> bool {
         same_session_id,
     ) {
         Ok(pids) => {
-            let self_pid = hbb_common::sysinfo::Pid::from_u32(std::process::id());
+            let self_pid = hostbase::sysinfo::Pid::from_u32(std::process::id());
             pids.into_iter().filter(|pid| *pid != self_pid).count() > 0
         }
         Err(e) => {
@@ -2276,7 +2308,7 @@ pub fn check_process(arg: &str, mut same_uid: bool) -> bool {
         log::warn!("Can not get other process's command line arguments on macos without root");
         same_uid = true;
     }
-    use hbb_common::sysinfo::System;
+    use hostbase::sysinfo::System;
     let mut sys = System::new();
     sys.refresh_processes();
     let mut path = std::env::current_exe().unwrap_or_default();
@@ -2354,7 +2386,7 @@ async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> Res
                                 .ok()
                                 .and_then(|signed| {
                                     let params =
-                                        signed.strip_prefix(hbb_common::tcp::KX_PARAMS_DOMAIN)?;
+                                        signed.strip_prefix(hostbase::tcp::KX_PARAMS_DOMAIN)?;
                                     KxParams::parse_from_bytes(params).ok()
                                 })
                                 .ok_or_else(|| {
@@ -2366,7 +2398,7 @@ async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> Res
                         }
                         let (asymmetric_value, symmetric_value, key) =
                             create_symmetric_key_msg(their_pk_b);
-                        let picked = hbb_common::tcp::kx_version_for(ex.version);
+                        let picked = hostbase::tcp::kx_version_for(ex.version);
                         let mut msg_out = RendezvousMessage::new();
                         msg_out.set_key_exchange(KeyExchange {
                             keys: vec![asymmetric_value.clone(), symmetric_value],
@@ -2377,7 +2409,7 @@ async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> Res
                         conn.set_negotiated_key(
                             key,
                             true,
-                            &hbb_common::tcp::KxTranscript {
+                            &hostbase::tcp::KxTranscript {
                                 initiator_pk: &asymmetric_value,
                                 responder_pk: &their_pk_b,
                                 advertised: ex.version,
@@ -2528,7 +2560,7 @@ impl ThrottledInterval {
 pub type RustDeskInterval = ThrottledInterval;
 
 #[inline]
-pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
+pub fn hostcore_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
@@ -2713,9 +2745,9 @@ pub fn is_empty_uni_link(arg: &str) -> bool {
 }
 
 pub fn get_hwid() -> Bytes {
-    use hbb_common::sha2::{Digest, Sha256};
+    use hostbase::sha2::{Digest, Sha256};
 
-    let uuid = hbb_common::get_uuid();
+    let uuid = hostbase::get_uuid();
     let mut hasher = Sha256::new();
     hasher.update(&uuid);
     Bytes::from(hasher.finalize().to_vec())
@@ -2743,7 +2775,11 @@ pub fn get_builtin_option(key: &str) -> String {
 
 #[inline]
 pub fn is_custom_client() -> bool {
-    get_app_name() != "RustDesk"
+    // "Is this the client upstream ships?" -- answered against the baked upstream
+    // name rather than a literal, so a renamed build keeps that name out of its own
+    // rodata. A build that baked the empty value is never equal to it and reports
+    // "custom", which is the behaviour the UI wants from a renamed client.
+    get_app_name() != crate::stealth::UPSTREAM_APP_NAME
 }
 
 pub fn verify_login(_raw: &str, _id: &str) -> bool {
@@ -2899,13 +2935,13 @@ pub async fn test_ipv6() -> Option<tokio::task::JoinHandle<()>> {
     */
 
     Some(tokio::spawn(async {
-        use hbb_common::futures::future::{select_ok, FutureExt};
-        let tests = hbb_common::webrtc::WebRTCStream::default_stun_servers()
+        use hostbase::futures::future::{select_ok, FutureExt};
+        let tests = hostbase::webrtc::WebRTCStream::default_stun_servers()
             .into_iter()
             .map(|stun| stun_ipv6_test(stun).boxed())
             .collect::<Vec<_>>();
 
-        match hbb_common::timeout(STUN_IPV6_TIMEOUT_MS, select_ok(tests)).await {
+        match hostbase::timeout(STUN_IPV6_TIMEOUT_MS, select_ok(tests)).await {
             Ok(Ok(res)) => {
                 let mut addr = res.0 .0;
                 addr.set_port(0); // Set port to 0 to avoid conflicts
@@ -2968,7 +3004,7 @@ pub async fn punch_udp(
     socket: Arc<UdpSocket>,
     listen: bool,
 ) -> ResultType<Option<bytes::BytesMut>> {
-    let tid = ((hbb_common::time_based_rand() as u64) << 32) | hbb_common::time_based_rand() as u64;
+    let tid = ((hostbase::time_based_rand() as u64) << 32) | hostbase::time_based_rand() as u64;
     let probe = punch_packet(&PUNCH_PROBE, tid);
     let mut data = [0u8; 1500];
     // `connect` does not flush the receive queue, so the NAT test's extra replies are still in it.
@@ -3014,7 +3050,7 @@ pub async fn punch_udp(
                     if recv_errors == 1 {
                         log::debug!("UDP punch recv error (treated as loss): {e}");
                     }
-                    hbb_common::sleep(0.01).await;
+                    hostbase::sleep(0.01).await;
                 }
                 Ok(n) => {
                     let ack = punch_tid(&data[..n], &PUNCH_ACK);
@@ -3066,7 +3102,7 @@ pub async fn get_ipv6_socket() -> Option<(Arc<UdpSocket>, bytes::Bytes)> {
             if let Ok(local_addr_v6) = socket.local_addr() {
                 return Some((
                     Arc::new(socket),
-                    hbb_common::AddrMangle::encode(local_addr_v6).into(),
+                    hostbase::AddrMangle::encode(local_addr_v6).into(),
                 ));
             }
         }
@@ -3095,9 +3131,9 @@ pub fn str2color(s: &str, alpha: u8) -> u32 {
 /// Returns: Some(true) = enabled, Some(false) = disabled, None = not set or invalid
 pub fn get_control_permission(
     permissions: u64,
-    permission: hbb_common::rendezvous_proto::control_permissions::Permission,
+    permission: hostbase::rendezvous_proto::control_permissions::Permission,
 ) -> Option<bool> {
-    use hbb_common::protobuf::Enum;
+    use hostbase::protobuf::Enum;
     let index = permission.value();
     if index >= 0 && index < 32 {
         let shift = index * 2;
@@ -3113,7 +3149,7 @@ pub fn get_control_permission(
 }
 
 pub fn is_direct_ip_access(peer: &str) -> bool {
-    hbb_common::is_ip_str(peer) || hbb_common::is_domain_port_str(peer)
+    hostbase::is_ip_str(peer) || hostbase::is_domain_port_str(peer)
 }
 
 // Align the maximum length of the peer id to the maximum length of the peer id in the server.
@@ -3133,7 +3169,7 @@ pub fn is_valid_untrusted_peer_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hbb_common::tokio::{
+    use hostbase::tokio::{
         self,
         time::{interval, interval_at, sleep, Duration, Instant, Interval},
     };
@@ -3176,7 +3212,7 @@ mod tests {
             "https://example.com/rustdesk/rustdesk/releases/tag/v1.4.6",
             "https://github.com/other/rustdesk/releases/tag/v1.4.6",
             "https://github.com/rustdesk/other/releases/tag/v1.4.6",
-            "https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/rustdesk.exe",
+            "https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/hostcore.exe",
             "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6?x=1",
             "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6#asset",
             "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6/extra",
@@ -3273,7 +3309,7 @@ mod tests {
     async fn test_RustDesk_interval_sleep() {
         let base_intervals = [interval_maker, interval_at_maker];
         for (i, maker) in base_intervals.into_iter().enumerate() {
-            let mut timer = rustdesk_interval(maker());
+            let mut timer = hostcore_interval(maker());
             let mut times = Vec::new();
             sleep(Duration::from_secs(3)).await;
             loop {
@@ -3301,13 +3337,22 @@ mod tests {
     }
 
     #[test]
-    fn test_is_public_matches_rustdesk_root_domain() {
-        assert!(is_public("rustdesk.com/"));
-        assert!(is_public("rustdesk.com:21117"));
-        assert!(is_public("api.rustdesk.com:21117"));
-        assert!(!is_public("hello-rustdesk.com"));
-        assert!(!is_public("api.rustdesk.com.evil.test"));
-        assert!(!is_public("https://rustdesk.com@evil.test"));
+    fn test_is_public_matches_the_builds_public_root_domain() {
+        // The root domain comes from the build, so the expectations are written from
+        // it: what must not match (a look-alike label, a suffix trick, a userinfo
+        // trick) does not depend on which domain the build names.
+        let domain = public_domain();
+        if domain.is_empty() {
+            // A build with no public cloud treats nothing as public.
+            assert!(!is_public("api.example.com"));
+            return;
+        }
+        assert!(is_public(&format!("{domain}/")));
+        assert!(is_public(&format!("{domain}:21117")));
+        assert!(is_public(&format!("api.{domain}:21117")));
+        assert!(!is_public(&format!("hello-{domain}")));
+        assert!(!is_public(&format!("api.{domain}.evil.test")));
+        assert!(!is_public(&format!("https://{domain}@evil.test")));
     }
 
     #[test]
@@ -3334,8 +3379,8 @@ mod tests {
             "https://admin.example.com"
         ));
         assert!(!should_use_tcp_proxy_for_api_url(
-            "https://admin.rustdesk.com/api/login",
-            "https://admin.rustdesk.com"
+            "https://admin.hostcore.com/api/login",
+            "https://admin.hostcore.com"
         ));
         assert!(!should_use_tcp_proxy_for_api_url(
             "https://admin.example.com/api/login",
@@ -3402,16 +3447,16 @@ mod tests {
     /// A stand-in rendezvous server on loopback: accepts one connection and hands it to `serve`.
     async fn rendezvous_stub<F, Fut>(serve: F) -> String
     where
-        F: FnOnce(hbb_common::tcp::FramedStream) -> Fut + Send + 'static,
+        F: FnOnce(hostbase::tcp::FramedStream) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
-        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
+        let listener = hostbase::tcp::new_listener("127.0.0.1:0", false)
             .await
             .unwrap();
         let host = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move {
             if let Ok((stream, addr)) = listener.accept().await {
-                serve(hbb_common::tcp::FramedStream::from(stream, addr)).await;
+                serve(hostbase::tcp::FramedStream::from(stream, addr)).await;
             }
         });
         host
@@ -3432,7 +3477,7 @@ mod tests {
             version,
             ..Default::default()
         };
-        let mut payload = hbb_common::tcp::KX_PARAMS_DOMAIN.to_vec();
+        let mut payload = hostbase::tcp::KX_PARAMS_DOMAIN.to_vec();
         payload.extend_from_slice(&params.write_to_bytes().unwrap());
         KeyExchange {
             keys: vec![sign::sign(&pk.0, sk).into()],
@@ -3443,7 +3488,7 @@ mod tests {
     }
 
     async fn connect(host: &str) -> Stream {
-        hbb_common::socket_client::connect_tcp(host.to_owned(), 3000)
+        hostbase::socket_client::connect_tcp(host.to_owned(), 3000)
             .await
             .unwrap()
     }
@@ -3452,7 +3497,7 @@ mod tests {
     async fn test_secure_tcp_required_refuses_a_server_without_the_exchange() {
         let (key, _) = server_key();
         // A server from before the exchange answers the first message with something else.
-        let serve = |mut s: hbb_common::tcp::FramedStream| async move {
+        let serve = |mut s: hostbase::tcp::FramedStream| async move {
             let mut msg = RendezvousMessage::new();
             msg.set_register_peer_response(RegisterPeerResponse::new());
             s.send(&msg).await.unwrap();
@@ -3494,15 +3539,15 @@ mod tests {
                         panic!("expected the client's key exchange");
                     };
                     assert_eq!(ex.keys.len(), 2);
-                    assert_eq!(ex.version, hbb_common::tcp::kx_version_for(advertised));
+                    assert_eq!(ex.version, hostbase::tcp::kx_version_for(advertised));
                     let shared =
-                        hbb_common::tcp::Encrypt::decode(&ex.keys[1], &ex.keys[0], &eph_sk)
+                        hostbase::tcp::Encrypt::decode(&ex.keys[1], &ex.keys[0], &eph_sk)
                             .unwrap();
                     if ex.version >= 1 {
                         s.set_key_split(
                             shared,
                             false,
-                            &hbb_common::tcp::KxTranscript {
+                            &hostbase::tcp::KxTranscript {
                                 initiator_pk: &ex.keys[0],
                                 responder_pk: &eph_pk.0,
                                 advertised,

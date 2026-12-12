@@ -1,5 +1,5 @@
 use super::{config, policy, DeviceInfo, Grants, Record, Ticket, TOKEN_BYTES};
-use hbb_common::{
+use hostbase::{
     anyhow::anyhow,
     bail, get_time,
     password_security::decrypt_str_or_original,

@@ -1,4 +1,4 @@
-use hbb_common::{anyhow::anyhow, bail, ResultType};
+use hostbase::{anyhow::anyhow, bail, ResultType};
 use std::{collections::HashMap, ops::RangeInclusive, ptr::NonNull};
 use xkbcommon_dl::{self as xkb, keysyms};
 

@@ -3,7 +3,7 @@ use super::{
     LDAP_EPOCH_DELTA,
 };
 use crate::CliprdrError;
-use hbb_common::{
+use hostbase::{
     bytes::{Buf, Bytes},
     log,
 };

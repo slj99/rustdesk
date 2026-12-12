@@ -1,10 +1,10 @@
 use crate::ipc::{Connection, ConnectionTmpl};
 #[cfg(all(windows, not(feature = "flutter")))]
-use hbb_common::sha2::{Digest, Sha256};
+use hostbase::sha2::{Digest, Sha256};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use hbb_common::{anyhow, bail, log, ResultType};
+use hostbase::{anyhow, bail, log, ResultType};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use hbb_common::{
+use hostbase::{
     libc,
     tokio::io::{AsyncRead, AsyncWrite},
 };
@@ -31,7 +31,7 @@ use windows::Win32::{Foundation::HANDLE, System::Pipes::GetNamedPipeClientProces
 #[cfg(windows)]
 #[inline]
 pub(crate) fn is_windows_main_or_service_ipc(postfix: &str) -> bool {
-    postfix.is_empty() || hbb_common::config::is_service_ipc_postfix(postfix)
+    postfix.is_empty() || hostbase::config::is_service_ipc_postfix(postfix)
 }
 
 #[cfg(windows)]
@@ -169,8 +169,8 @@ fn is_allowed_unix_main_peer_uid(peer_uid: Option<u32>, server_uid: u32) -> bool
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
-pub(super) fn verify_service_uid(peer_uid: Option<u32>) -> hbb_common::ResultType<()> {
-    hbb_common::anyhow::ensure!(peer_uid == Some(0), "Unix IPC service peer is not root");
+pub(super) fn verify_service_uid(peer_uid: Option<u32>) -> hostbase::ResultType<()> {
+    hostbase::anyhow::ensure!(peer_uid == Some(0), "Unix IPC service peer is not root");
     Ok(())
 }
 
@@ -525,7 +525,7 @@ const UNAUTHORIZED_IPC_LOG_INTERVAL: std::time::Duration = std::time::Duration::
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn log_rejected_sync_client(error: anyhow::Error) {
-    hbb_common::throttled_log!(
+    hostbase::throttled_log!(
         UNAUTHORIZED_IPC_LOG_INTERVAL,
         warn,
         "Rejected service sync client: {error}"
@@ -535,7 +535,7 @@ pub(super) fn log_rejected_sync_client(error: anyhow::Error) {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[inline]
 fn log_rejected_service_connection(postfix: &str, peer_uid: Option<u32>, active_uid: Option<u32>) {
-    hbb_common::throttled_log!(
+    hostbase::throttled_log!(
         UNAUTHORIZED_IPC_LOG_INTERVAL,
         warn,
         "Rejected unauthorized connection on protected service-scoped IPC channel: postfix={}, peer_uid={:?}, active_uid={:?}",
@@ -552,7 +552,7 @@ pub(crate) fn log_rejected_uinput_connection(
     peer_uid: Option<u32>,
     active_uid: Option<u32>,
 ) {
-    hbb_common::throttled_log!(
+    hostbase::throttled_log!(
         UNAUTHORIZED_IPC_LOG_INTERVAL,
         warn,
         "Rejected unauthorized connection on uinput ipc channel: postfix={}, peer_uid={:?}, active_uid={:?}",
@@ -572,7 +572,7 @@ pub(crate) fn log_rejected_windows_ipc_connection(
     peer_is_system: Option<bool>,
     peer_is_elevated: Option<bool>,
 ) {
-    hbb_common::throttled_log!(
+    hostbase::throttled_log!(
         UNAUTHORIZED_IPC_LOG_INTERVAL,
         warn,
         "Rejected unauthorized connection on ipc channel: postfix={}, peer_pid={:?}, peer_session_id={:?}, expected_session_id={:?}, peer_is_system={:?}, peer_is_elevated={:?}",
@@ -596,7 +596,7 @@ pub(crate) fn authorize_unix_main_ipc_connection(stream: &Connection) -> bool {
     {
         return true;
     }
-    hbb_common::throttled_log!(
+    hostbase::throttled_log!(
         UNAUTHORIZED_IPC_LOG_INTERVAL,
         warn,
         "Rejected Unix main IPC connection: peer_uid={peer_uid:?}, server_uid={server_uid}, peer_pid={:?}",
@@ -995,7 +995,7 @@ mod tests {
     #[cfg(all(windows, not(feature = "flutter")))]
     fn test_portable_service_helper_trust_requires_content_match() {
         let unique = format!(
-            "rustdesk-portable-helper-trust-test-{}-{}",
+            "hostcore-portable-helper-trust-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

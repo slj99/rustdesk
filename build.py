@@ -337,10 +337,10 @@ def get_features(args):
         if args.screencapturekit:
             features.append('screencapturekit')
     # Stealth build: features that no build.py flag knows about (notably `stealth`) come from
-    # `RUSTDESK_CARGO_EXTRA_FEATURES`, a comma-separated list, so CI can keep calling build.py
+    # `HOSTCORE_CARGO_EXTRA_FEATURES`, a comma-separated list, so CI can keep calling build.py
     # exactly like upstream does. `flutter/ndk_*.sh` and `flutter/ios_*.sh` read the same variable,
     # which keeps one switch in charge of every platform.
-    for extra in os.environ.get('RUSTDESK_CARGO_EXTRA_FEATURES', '').split(','):
+    for extra in os.environ.get('HOSTCORE_CARGO_EXTRA_FEATURES', '').split(','):
         extra = extra.strip()
         if extra and extra not in features:
             features.append(extra)
@@ -727,7 +727,7 @@ DRMTAP_WAKE_MARKER = b'enable-drm-display-wake'
 
 def _carries_drmtap_marker(path, marker=DRMTAP_DLOPEN_MARKER):
     # Chunked, with an overlap of len(marker)-1 so the marker cannot be missed at a chunk boundary:
-    # librustdesk.so is ~45 MB and there is no reason to hold it all in memory, and the `with`
+    # libhostcore.so is ~45 MB and there is no reason to hold it all in memory, and the `with`
     # closes deterministically instead of relying on refcounting.
     with open(path, 'rb') as f:
         tail = b''
@@ -747,7 +747,7 @@ def assert_staged_binary_is_drm():
     drmtap_dl.rs, present only when the feature is compiled in -- assert what was produced, not
     what was asked for.
     """
-    binaries = [p for p in glob.glob('tmpdeb/usr/share/rustdesk/lib/librustdesk.so')
+    binaries = [p for p in glob.glob('tmpdeb/usr/share/rustdesk/lib/libhostcore.so')
                 + glob.glob('tmpdeb/usr/share/rustdesk/rustdesk') if os.path.isfile(p)]
     if not any(_carries_drmtap_marker(p) for p in binaries):
         raise Exception(
@@ -798,7 +798,7 @@ def build_deb_from_folder(version, binary_folder):
     # `--package` compiles nothing, so only the staged binary knows whether it is a drm build; a
     # Sciter or --no-drm bundle must not get libdrmtap.
     want_drm = any(_carries_drmtap_marker(p)
-                   for p in glob.glob('tmpdeb/usr/share/rustdesk/lib/librustdesk.so')
+                   for p in glob.glob('tmpdeb/usr/share/rustdesk/lib/libhostcore.so')
                    + glob.glob('tmpdeb/usr/share/rustdesk/rustdesk') if os.path.isfile(p))
     if bundle_carries_so and not want_drm:
         raise Exception(
@@ -843,7 +843,7 @@ def build_flutter_dmg(version, features):
             f'MACOSX_DEPLOYMENT_TARGET=10.14 cargo build --locked --features {features} --release')
     # copy dylib
     system2(
-        "cp target/release/liblibrustdesk.dylib target/release/librustdesk.dylib")
+        "cp target/release/libhostcore.dylib target/release/libhostcore.dylib")
     os.chdir('flutter')
     # cargo builds a single-arch dylib for the host; restrict Xcode to the same arch
     # so the universal-by-default ARCHS_STANDARD doesn't try to link a missing slice.
@@ -866,7 +866,7 @@ def build_flutter_arch_manjaro(version, features):
     ffi_bindgen_function_refactor()
     os.chdir('flutter')
     system2('flutter build linux --release')
-    system2(f'strip {flutter_build_dir}/lib/librustdesk.so')
+    system2(f'strip {flutter_build_dir}/lib/libhostcore.so')
     # PKGBUILD installs the library from third_party/libdrmtap/build-pkg.
     if 'drm' in features.split(','):
         build_libdrmtap_so()
@@ -877,7 +877,7 @@ def build_flutter_arch_manjaro(version, features):
 def build_flutter_windows(version, features, skip_portable_pack):
     if not skip_cargo:
         system2(f'cargo build --locked --features {features} --lib --release')
-        if not os.path.exists("target/release/librustdesk.dll"):
+        if not os.path.exists("target/release/hostcore.dll"):
             print("cargo build failed, please check rust source code.")
             exit(-1)
     os.chdir('flutter')
@@ -890,13 +890,13 @@ def build_flutter_windows(version, features, skip_portable_pack):
     os.chdir('libs/portable')
     system2('pip3 install -r requirements.txt')
     system2(
-        f'python3 ./generate.py -f ../../{flutter_build_dir_2} -o . -e ../../{flutter_build_dir_2}/rustdesk.exe')
+        f'python3 ./generate.py -f ../../{flutter_build_dir_2} -o . -e ../../{flutter_build_dir_2}/hostcore.exe')
     os.chdir('../..')
     if os.path.exists('./rustdesk_portable.exe'):
-        os.replace('./target/release/rustdesk-portable-packer.exe',
+        os.replace('./target/release/hostcore-portable-packer.exe',
                    './rustdesk_portable.exe')
     else:
-        os.rename('./target/release/rustdesk-portable-packer.exe',
+        os.rename('./target/release/hostcore-portable-packer.exe',
                   './rustdesk_portable.exe')
     print(
         f'output location: {os.path.abspath(os.curdir)}/rustdesk_portable.exe')
@@ -952,14 +952,14 @@ def main():
             build_flutter_windows(version, features, args.skip_portable_pack)
             return
         system2('cargo build --locked --release --features ' + features)
-        # system2('upx.exe target/release/rustdesk.exe')
-        system2('mv target/release/rustdesk.exe target/release/RustDesk.exe')
+        # system2('upx.exe target/release/hostcore.exe')
+        system2('mv target/release/hostcore.exe target/release/RustDesk.exe')
         pa = os.environ.get('P')
         if pa:
             # https://certera.com/kb/tutorial-guide-for-safenet-authentication-client-for-code-signing/
             system2(
                 f'signtool sign /a /v /p {pa} /debug /f .\\cert.pfx /t http://timestamp.digicert.com  '
-                'target\\release\\rustdesk.exe')
+                'target\\release\\hostcore.exe')
         else:
             print('Not signed')
         os.makedirs(res_dir, exist_ok=True)

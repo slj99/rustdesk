@@ -3,7 +3,7 @@ use super::{
     win_linux::{create_font_face, draw_text},
     Cursor, CustomEvent,
 };
-use hbb_common::{bail, log, tokio::sync::mpsc::unbounded_channel, ResultType};
+use hostbase::{bail, log, tokio::sync::mpsc::unbounded_channel, ResultType};
 use softbuffer::{Context, Surface};
 use std::{
     collections::HashMap,
@@ -213,7 +213,7 @@ impl ApplicationHandler<(String, CustomEvent)> for WhiteboardApplication {
         };
 
         let window_attributes = Window::default_attributes()
-            .with_title("RustDesk whiteboard")
+            .with_title(format!("{} whiteboard", crate::get_app_name()))
             .with_inner_size(PhysicalSize::new(w, h))
             .with_position(PhysicalPosition::new(x, y))
             .with_decorations(false)

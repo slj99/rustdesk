@@ -3,7 +3,7 @@ use super::{
     port::{check_add_local_port, check_delete_local_port},
     printer::{add_printer, delete_printer},
 };
-use hbb_common::{allow_err, bail, lazy_static, log, ResultType};
+use hostbase::{allow_err, bail, lazy_static, log, ResultType};
 use std::{path::PathBuf, sync::Mutex};
 use windows_strings::PCWSTR;
 
@@ -12,11 +12,11 @@ lazy_static::lazy_static!(
 );
 
 fn get_driver_inf_abs_path() -> ResultType<PathBuf> {
-    use crate::RD_DRIVER_INF_PATH;
+    let driver_inf = crate::rd_driver_inf_path();
 
     let exe_file = std::env::current_exe()?;
     let abs_path = match exe_file.parent() {
-        Some(parent) => parent.join(RD_DRIVER_INF_PATH),
+        Some(parent) => parent.join(driver_inf.as_str()),
         None => bail!(
             "Invalid exe parent for {}",
             exe_file.to_string_lossy().as_ref()
@@ -25,7 +25,7 @@ fn get_driver_inf_abs_path() -> ResultType<PathBuf> {
     if !abs_path.exists() {
         bail!(
             "The driver inf file \"{}\" does not exists",
-            RD_DRIVER_INF_PATH
+            driver_inf
         )
     }
     Ok(abs_path)

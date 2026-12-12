@@ -1,12 +1,12 @@
 // Temporary e2e helper for the web client: answers a browser offer read from
 // stdin, bridges ICE candidates over stdin/stdout as JSON lines, then echoes
 // every message it receives.
-extern crate hbb_common;
+extern crate hostbase;
 
 #[cfg(feature = "webrtc")]
-#[hbb_common::tokio::main]
-async fn main() -> hbb_common::anyhow::Result<()> {
-    use hbb_common::{
+#[hostbase::tokio::main]
+async fn main() -> hostbase::anyhow::Result<()> {
+    use hostbase::{
         anyhow::anyhow,
         serde_json::{self, json, Value},
         tokio,

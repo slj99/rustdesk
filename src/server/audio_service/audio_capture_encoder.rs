@@ -3,7 +3,7 @@ use super::{
     send_f32, CaptureEncoderConfig, CaptureEncoderContext, CapturePcmReceiver, CapturePcmStats,
     CAPTURE_PCM_QUEUE_PACKETS,
 };
-use hbb_common::log;
+use hostbase::log;
 use magnum_opus::Channels;
 use std::{
     sync::atomic::Ordering,

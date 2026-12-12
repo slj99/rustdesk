@@ -8,7 +8,7 @@ use crate::{
 };
 use base::message_proto::{KeyEvent, MouseEvent};
 use core::slice;
-use hbb_common::{
+use hostbase::{
     allow_err,
     anyhow::anyhow,
     bail, libc, log,
@@ -135,7 +135,7 @@ fn is_valid_capture_frame_length(shmem_len: usize, frame_len: usize) -> bool {
 #[inline]
 fn shared_memory_flink_path_by_name(name: &str) -> ResultType<PathBuf> {
     let mut dir = crate::platform::user_accessible_folder()?;
-    dir = dir.join(hbb_common::config::APP_NAME.read().unwrap().clone());
+    dir = dir.join(hostbase::config::APP_NAME.read().unwrap().clone());
     dir = dir.join(SHMEM_PARENT_DIR);
     Ok(dir.join(format!("shared_memory{}", name)))
 }
@@ -321,7 +321,7 @@ impl SharedMemory {
 
     fn flink(name: String) -> ResultType<String> {
         let mut dir = crate::platform::user_accessible_folder()?;
-        dir = dir.join(hbb_common::config::APP_NAME.read().unwrap().clone());
+        dir = dir.join(hostbase::config::APP_NAME.read().unwrap().clone());
         dir = dir.join(SHMEM_PARENT_DIR);
         let parent_created = !dir.exists();
         if parent_created {
@@ -751,14 +751,14 @@ pub mod server {
 
         let postfix = IPC_SUFFIX;
 
-        match connect_to_main(&hbb_common::config::Config::ipc_path(postfix), shmem_name).await {
+        match connect_to_main(&hostbase::config::Config::ipc_path(postfix), shmem_name).await {
             Ok((mut stream, shmem)) => {
                 if authenticated.send(shmem).is_err() {
                     log::error!("Portable service stopped during IPC startup");
                     return;
                 }
                 let mut timer =
-                    crate::rustdesk_interval(tokio::time::interval(Duration::from_secs(1)));
+                    crate::hostcore_interval(tokio::time::interval(Duration::from_secs(1)));
                 let mut nack = 0;
                 loop {
                     if *EXIT.lock().unwrap() {
@@ -845,7 +845,7 @@ pub mod client {
     use super::*;
     use crate::display_service;
     use base::message_proto::PointerDeviceEvent;
-    use hbb_common::anyhow::Context;
+    use hostbase::anyhow::Context;
     use scrap::PixelBuffer;
 
     lazy_static::lazy_static! {
@@ -1366,7 +1366,7 @@ pub mod client {
                                     let postfix = postfix.to_owned();
                                     tokio::spawn(async move {
                                         let mut stream = stream;
-                                        let mut timer = crate::rustdesk_interval(tokio::time::interval(Duration::from_secs(1)));
+                                        let mut timer = crate::hostcore_interval(tokio::time::interval(Duration::from_secs(1)));
                                         let mut nack = 0;
                                         let mut rx = rx_clone.lock().await;
                                         loop {
@@ -1583,10 +1583,10 @@ pub struct FrameInfo {
 mod tests {
     use super::{is_valid_capture_frame_length, ADDR_CAPTURE_FRAME};
 
-    #[hbb_common::tokio::test(start_paused = true)]
+    #[hostbase::tokio::test(start_paused = true)]
     async fn portable_token_wait_allows_mapping_setup_only_for_a_pending_launch() {
         use super::{ipc, Duration};
-        use hbb_common::tokio;
+        use hostbase::tokio;
 
         const MAPPING_OPEN_DELAY: Duration = Duration::from_secs(4);
         let token = ipc::generate_one_time_ipc_token().unwrap();
@@ -1611,7 +1611,7 @@ mod tests {
         }
     }
 
-    #[hbb_common::tokio::test]
+    #[hostbase::tokio::test]
     async fn portable_helper_rejects_a_stale_launch_before_opening_shared_memory() {
         let name = format!(
             "{}_{}_0000000000000000_00000000",
@@ -1626,10 +1626,10 @@ mod tests {
         assert!(error.to_string().contains("creation time"), "{error:#}");
     }
 
-    #[hbb_common::tokio::test]
+    #[hostbase::tokio::test]
     async fn portable_helper_releases_shared_memory_to_workers_only_after_token_acceptance() {
         use super::{ipc, server::authenticate_shmem, Connection, SharedMemory};
-        use hbb_common::tokio;
+        use hostbase::tokio;
         let name = ipc::portable::new_shmem_name().unwrap();
         let token = ipc::generate_one_time_ipc_token().unwrap();
         let path = parity_tokio_ipc::dummy_endpoint();
@@ -1663,7 +1663,7 @@ mod tests {
         }
     }
 
-    #[hbb_common::tokio::test]
+    #[hostbase::tokio::test]
     async fn portable_ipc_listener_reports_bind_failure() {
         let postfix = format!("_test_portable_ready_{}", uuid::Uuid::new_v4());
         let _listener = super::new_listener(&postfix).await.unwrap();

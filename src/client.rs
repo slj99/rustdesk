@@ -40,8 +40,8 @@ use crate::{clipboard::check_clipboard_files, clipboard_file::unix_file_clip};
 pub use file_trait::FileManager;
 #[cfg(not(feature = "flutter"))]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use hbb_common::tokio::sync::mpsc::UnboundedSender;
-use hbb_common::{
+use hostbase::tokio::sync::mpsc::UnboundedSender;
+use hostbase::{
     allow_err,
     anyhow::{anyhow, Context},
     bail,
@@ -130,7 +130,7 @@ pub const SCRAP_OTHER_VERSION_OR_X11_REQUIRED: &str =
 pub const SCRAP_XDP_PORTAL_UNAVAILABLE: &str =
     "xdp-portal-unavailable";
 pub const SCRAP_X11_REQUIRED: &str = "x11 expected";
-pub const SCRAP_X11_REF_URL: &str = hbb_common::config::LINK_DOCS_X11_REQUIRED;
+pub const SCRAP_X11_REF_URL: &str = hostbase::config::LINK_DOCS_X11_REQUIRED;
 
 #[cfg(not(target_os = "linux"))]
 pub const AUDIO_BUFFER_MS: usize = 3000;
@@ -229,8 +229,8 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
     let mut webrtc_fut = Some(webrtc_fut);
     let mut others_fut = Some(select_ok(others));
     let mut held: Option<T> = None;
-    let mut webrtc_err: Option<hbb_common::anyhow::Error> = None;
-    let mut others_err: Option<hbb_common::anyhow::Error> = None;
+    let mut webrtc_err: Option<hostbase::anyhow::Error> = None;
+    let mut others_err: Option<hostbase::anyhow::Error> = None;
     let window = tokio::time::sleep(Duration::from_millis(window_ms));
     tokio::pin!(window);
     let mut window_started = false;
@@ -342,7 +342,7 @@ async fn race_transports_prefer_webrtc<'a, T: 'a>(
 // A peer decides how many ICE candidates it sends, and the rendezvous route that carries them is
 // reachable without a prior punch, so these sites would otherwise let someone else set how much
 // this machine writes to its log file. One line a minute each, carrying the suppressed count.
-use hbb_common::log_throttle::LogThrottle;
+use hostbase::log_throttle::LogThrottle;
 const ICE_LOG_INTERVAL: Duration = Duration::from_secs(60);
 static REJECTED_ICE_LOG: LogThrottle = LogThrottle::new(ICE_LOG_INTERVAL);
 static UDP_UAT_ERR_LOG: LogThrottle = LogThrottle::new(ICE_LOG_INTERVAL);
@@ -437,7 +437,7 @@ impl Client {
             bail!("Incoming only mode");
         }
         // to-do: remember the port for each peer, so that we can retry easier
-        if hbb_common::is_ip_str(peer) {
+        if hostbase::is_ip_str(peer) {
             return Ok((
                 (
                     connect_tcp_local(check_port(peer, RELAY_PORT + 1), None, CONNECT_TIMEOUT)
@@ -452,7 +452,7 @@ impl Client {
             ));
         }
         // Allow connect to {domain}:{port}
-        if hbb_common::is_domain_port_str(peer) {
+        if hostbase::is_domain_port_str(peer) {
             return Ok((
                 (
                     connect_tcp_local(peer, None, CONNECT_TIMEOUT).await?,
@@ -851,7 +851,7 @@ impl Client {
         let my_nat_type = crate::get_nat_type(100).await;
         let mut is_local = false;
         let mut feedback = 0;
-        use hbb_common::protobuf::Enum;
+        use hostbase::protobuf::Enum;
         let nat_type = if interface.is_force_relay() {
             NatType::SYMMETRIC
         } else {
@@ -913,7 +913,7 @@ impl Client {
                 if tm.elapsed() > udp_nat_wait {
                     break;
                 }
-                hbb_common::sleep(0.001).await;
+                hostbase::sleep(0.001).await;
             }
         }
         // Stop UDP NAT test task if still running
@@ -1727,7 +1727,7 @@ impl Client {
                                 let picked = if is_webrtc {
                                     0
                                 } else {
-                                    hbb_common::tcp::kx_version_for(kx_version)
+                                    hostbase::tcp::kx_version_for(kx_version)
                                 };
                                 let mut msg_out = Message::new();
                                 msg_out.set_public_key(PublicKey {
@@ -1740,7 +1740,7 @@ impl Client {
                                 conn.set_negotiated_key(
                                     key,
                                     true,
-                                    &hbb_common::tcp::KxTranscript {
+                                    &hostbase::tcp::KxTranscript {
                                         initiator_pk: &asymmetric_value,
                                         responder_pk: &their_pk_b,
                                         advertised: kx_version,
@@ -2326,7 +2326,7 @@ impl AudioBuffer {
         let occupied = lock.occupied_len();
         drop(lock);
         if let Some((discarded, generation)) = discard {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 audio_playback::AUDIO_PLAYBACK_LOG_INTERVAL,
                 debug,
                 "Audio buffer capacity discard: samples={discarded}, generation={generation}"
@@ -2851,7 +2851,7 @@ pub struct LoginConfigHandler {
     /// Held by a port-forward mapping from filling `port_forward` and `hash`
     /// until its login is built from them; a window's mappings log in
     /// concurrently.
-    pub(crate) port_forward_login_turn: Arc<hbb_common::tokio::sync::Mutex<()>>,
+    pub(crate) port_forward_login_turn: Arc<hostbase::tokio::sync::Mutex<()>>,
     pub version: i64,
     features: Option<Features>,
     pub session_id: u64, // used for local <-> server communication
@@ -3669,7 +3669,7 @@ impl LoginConfigHandler {
     /// * `pi` - The peer info.
     pub fn handle_peer_info(&mut self, pi: &PeerInfo) {
         if !pi.version.is_empty() {
-            self.version = hbb_common::get_version_number(&pi.version);
+            self.version = hostbase::get_version_number(&pi.version);
         }
         self.features = pi.features.clone().into_option();
         let serde = PeerInfoSerde {
@@ -3841,7 +3841,7 @@ impl LoginConfigHandler {
             .collect::<Vec<_>>()
             .join(" ");
         #[cfg(not(target_os = "android"))]
-        let my_platform = hbb_common::whoami::platform().to_string();
+        let my_platform = hostbase::whoami::platform().to_string();
         #[cfg(target_os = "android")]
         let my_platform = "Android".into();
         let hwid = if self.get_option("trust-this-device") == "Y" {
@@ -3911,7 +3911,7 @@ impl LoginConfigHandler {
         );
         let mut misc = Misc::new();
         misc.set_option(OptionMessage {
-            supported_decoding: hbb_common::protobuf::MessageField::some(decoding),
+            supported_decoding: hostbase::protobuf::MessageField::some(decoding),
             ..Default::default()
         });
         let mut msg_out = Message::new();
@@ -4483,7 +4483,7 @@ pub fn auto_login(p: String, pi: &PeerInfo, interface: impl Interface) {
 /// Windows and macOS peers from the 1.5.1 release handle `os_login`.
 fn is_peer_handling_os_login(pi: &PeerInfo) -> bool {
     (pi.platform == crate::common::PLATFORM_WINDOWS || pi.platform == crate::common::PLATFORM_MACOS)
-        && hbb_common::get_version_number(&pi.version) >= hbb_common::get_version_number("1.5.1")
+        && hostbase::get_version_number(&pi.version) >= hostbase::get_version_number("1.5.1")
 }
 
 #[derive(Copy, Clone)]
@@ -4501,7 +4501,7 @@ lazy_static::lazy_static! {
             msgtype: "error",
             title: "Login Error",
             text: "Login screen using Wayland is not supported",
-            link: hbb_common::config::LINK_DOCS_LOGIN_SCREEN,
+            link: hostbase::config::LINK_DOCS_LOGIN_SCREEN,
             try_again: true,
         }), (LOGIN_MSG_NO_PASSWORD_ACCESS, LoginErrorMsgBox{
             msgtype: "wait-remote-accept-nook",
@@ -4916,7 +4916,7 @@ async fn send_switch_login_request(
     let mut msg_out = Message::new();
     msg_out.set_switch_sides_response(SwitchSidesResponse {
         uuid: Bytes::from(uuid.as_bytes().to_vec()),
-        lr: hbb_common::protobuf::MessageField::some(
+        lr: hostbase::protobuf::MessageField::some(
             lc.read()
                 .unwrap()
                 .create_login_msg("".to_owned(), "".to_owned(), vec![])
@@ -4975,7 +4975,7 @@ pub trait Interface: Send + Clone + 'static + Sized {
     fn get_switch_code(&self) -> String {
         match self.get_lch().read().unwrap().switch_uuid.clone() {
             Some(u) if !u.is_empty() => {
-                use hbb_common::sodiumoxide::crypto::hash::sha256;
+                use hostbase::sodiumoxide::crypto::hash::sha256;
                 crate::encode64(sha256::hash(u.as_bytes()).0)
             }
             _ => String::new(),
@@ -5287,7 +5287,7 @@ async fn hc_connection_(
     mut rx: UnboundedReceiver<()>,
     token: String,
 ) -> ResultType<()> {
-    let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
+    let mut timer = crate::hostcore_interval(interval(crate::TIMER_OUT));
     let mut last_recv_msg = Instant::now();
     let mut keep_alive = crate::DEFAULT_KEEP_ALIVE;
 
@@ -5339,7 +5339,7 @@ async fn hc_connection_(
 }
 
 pub mod peer_online {
-    use hbb_common::{
+    use hostbase::{
         anyhow::bail,
         config::{Config, CONNECT_TIMEOUT, READ_TIMEOUT},
         log,
@@ -5457,7 +5457,7 @@ pub mod peer_online {
     #[cfg(test)]
     mod tests {
         use crate::client::Client;
-        use hbb_common::rendezvous_proto::IceCandidate;
+        use hostbase::rendezvous_proto::IceCandidate;
 
         #[test]
         fn accepts_webrtc_ice_by_session_key_only() {
@@ -5512,7 +5512,7 @@ async fn test_udp_uat(
                 log::debug!("UDP NAT test received stop signal after {} packets", packets_sent);
                 break;
             }
-            _ = hbb_common::sleep(retry_interval.as_secs_f32()) => {
+            _ = hostbase::sleep(retry_interval.as_secs_f32()) => {
                 // Adaptive retry: send fewer packets as time goes on
                 let elapsed = last_send_time.elapsed();
 
@@ -5553,7 +5553,7 @@ async fn test_udp_uat(
                         if let Some(n) = UDP_UAT_ERR_LOG.due() {
                             log::warn!("UDP NAT test socket error x{n}, last: {e}");
                         }
-                        hbb_common::sleep(0.01).await;
+                        hostbase::sleep(0.01).await;
                     }
                 }
             }
@@ -5596,7 +5596,7 @@ async fn udp_nat_connect(
 #[cfg(test)]
 mod webrtc_race_tests {
     use super::race_transports_prefer_webrtc;
-    use hbb_common::{
+    use hostbase::{
         anyhow::anyhow,
         futures::future::{BoxFuture, FutureExt},
         tokio,
@@ -5832,7 +5832,7 @@ mod auto_login_tests {
 #[cfg(test)]
 mod kx_tests {
     use super::*;
-    use hbb_common::{
+    use hostbase::{
         sodiumoxide::crypto::box_,
         tcp::{Encrypt, FramedStream, KxTranscript, KX_VERSION_LATEST},
     };
@@ -5883,7 +5883,7 @@ mod kx_tests {
             .unwrap()
         };
         let signed_id_pk = sign::sign(&id_pk(&sign_pk.0, 0), &rs_sk);
-        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
+        let listener = hostbase::tcp::new_listener("127.0.0.1:0", false)
             .await
             .unwrap();
         let host = listener.local_addr().unwrap().to_string();

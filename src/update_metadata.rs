@@ -1,4 +1,4 @@
-use hbb_common::{
+use hostbase::{
     anyhow::{anyhow, Context},
     base64::{engine::general_purpose::STANDARD, Engine as _},
     sodiumoxide::{
@@ -20,9 +20,9 @@ use artifact::{validate_artifact, validate_artifact_file_name, ArtifactUrlPolicy
 #[cfg(target_os = "macos")]
 pub(crate) use offline::{verify_offline_update_metadata, OfflineUpdateMetadataRequirements};
 
-const UPDATE_METADATA_SIGNATURE_CONTEXT: &[u8] = b"RustDesk update metadata v1\n";
-const UPDATE_APP: &str = "rustdesk";
-pub(crate) const PUBLIC_UPDATE_PACKAGE_ID: &str = "rustdesk";
+const UPDATE_METADATA_SIGNATURE_CONTEXT: &[u8] = b"Hostcore update metadata v1\n";
+const UPDATE_APP: &str = "hostcore";
+pub(crate) const PUBLIC_UPDATE_PACKAGE_ID: &str = "hostcore";
 const METADATA_SCHEMA_VERSION: u32 = 1;
 const SIGNATURE_SCHEMA_VERSION: u32 = 1;
 const SIGNATURE_ALGORITHM: &str = "ed25519";

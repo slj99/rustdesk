@@ -1,4 +1,4 @@
-use hbb_common::regex::Regex;
+use hostbase::regex::Regex;
 use std::ops::Deref;
 
 /// Placeholder the translation tables use wherever a sentence names the product.
@@ -6,10 +6,16 @@ use std::ops::Deref;
 /// text contains an identity string at compile time.
 pub const APP_PLACEHOLDER: &str = "%APP%";
 /// Placeholders for the documentation links the tables hand to the UI. They come
-/// from `hbb_common::config::LINK_DOCS_*`, i.e. from the build's docs host, and a
+/// from `hostbase::config::LINK_DOCS_*`, i.e. from the build's docs host, and a
 /// build that has no documentation host renders them as nothing.
 pub const DOCS_PLACEHOLDER_MAC: &str = "%DOCS_MAC%";
 pub const DOCS_PLACEHOLDER_WAYLAND: &str = "%DOCS_WAYLAND%";
+/// Placeholders for port numbers a sentence spells out. They come from this
+/// build's port base (`RENDEZVOUS_PORT`, relay = +1), so a build that moved off
+/// upstream's 21116 block does not keep printing those digits -- and the tables
+/// themselves carry no upstream port signature for a scanner to match.
+pub const PORT_PLACEHOLDER: &str = "%PORT%";
+pub const RELAY_PORT_PLACEHOLDER: &str = "%RELAY_PORT%";
 
 // Only the two languages a stealth deployment needs are compiled in. The rest of
 // the upstream tables -- 51 files, tens of thousands of translated characters --
@@ -118,7 +124,7 @@ pub fn translate(name: String) -> String {
 
 pub fn translate_locale(name: String, locale: &str) -> String {
     let lang = resolve_lang(
-        &hbb_common::config::LocalConfig::get_option("lang"),
+        &hostbase::config::LocalConfig::get_option("lang"),
         locale,
         cjk_ui_unavailable(),
     );
@@ -142,50 +148,35 @@ pub fn translate_locale(name: String, locale: &str) -> String {
         if s.contains(APP_PLACEHOLDER) {
             s = s.replace(APP_PLACEHOLDER, &crate::get_app_name());
         }
+        // Port numbers are identity too: a table that says "UDP 21116" would lie for
+        // a build running its relay somewhere else, and those digits are a signature.
+        if s.contains(PORT_PLACEHOLDER) || s.contains(RELAY_PORT_PLACEHOLDER) {
+            let base = hostbase::config::RENDEZVOUS_PORT;
+            s = s.replace(PORT_PLACEHOLDER, &base.to_string());
+            s = s.replace(RELAY_PORT_PLACEHOLDER, &(base + 1).to_string());
+        }
         // Documentation links are identity as well: they come from the build's docs
         // host, and a build that names no docs host renders them as the empty
         // string, which is what the UI already hides on.
         for (placeholder, link) in [
             (
                 DOCS_PLACEHOLDER_MAC,
-                hbb_common::config::LINK_DOCS_MAC_PERMISSION,
+                hostbase::config::LINK_DOCS_MAC_PERMISSION,
             ),
             (
                 DOCS_PLACEHOLDER_WAYLAND,
-                hbb_common::config::LINK_DOCS_WAYLAND,
+                hostbase::config::LINK_DOCS_WAYLAND,
             ),
         ] {
             if s.contains(placeholder) {
                 s = s.replace(placeholder, link);
             }
         }
-        if !crate::is_rustdesk() {
-            if s.contains("RustDesk")
-                && !name.starts_with("upgrade_rustdesk_server_pro")
-                && name != "powered_by_me"
-            {
-                let app_name = crate::get_app_name();
-                if !app_name.contains("RustDesk") {
-                    s = s.replace("RustDesk", &app_name);
-                } else {
-                    // https://github.com/rustdesk/rustdesk-server-pro/issues/845
-                    // If app_name contains "RustDesk" (e.g., "RustDesk-Admin"), we need to avoid
-                    // replacing "RustDesk" within the already-substituted app_name, which would
-                    // cause duplication like "RustDesk-Admin" -> "RustDesk-Admin-Admin".
-                    //
-                    // app_name only contains alphanumeric and hyphen.
-                    const PLACEHOLDER: &str = "#A-P-P-N-A-M-E#";
-                    if !s.contains(PLACEHOLDER) {
-                        s = s.replace(&app_name, PLACEHOLDER);
-                        s = s.replace("RustDesk", &app_name);
-                        s = s.replace(PLACEHOLDER, &app_name);
-                    } else {
-                        // It's very unlikely to reach here.
-                        // Skip replacement to avoid incorrect result.
-                    }
-                }
-            }
-        }
+        // Upstream's own brand substitution (`if !is_rustdesk() { s.replace("RustDesk",
+        // app_name) }`, with its `powered_by_me` / `upgrade_*_server_pro` exceptions) is
+        // gone: this tree's tables already name the product through `%APP%`, so there is
+        // no product word left in a value to substitute, and keeping that code path
+        // would put upstream's name back into every artifact.
         s
     };
     if let Some(v) = m.get(&name as &str) {
@@ -358,7 +349,7 @@ mod test {
         // translate() fills with the name this build runs under. Anything else -- a
         // misspelling, or a name written out -- would sit in the binary as plain text and
         // is exactly what a scanner keys on.
-        let re = hbb_common::regex::Regex::new(r"(?i)\brus?t?desk\b").unwrap();
+        let re = hostbase::regex::Regex::new(r"(?i)\brus?t?desk\b").unwrap();
         for table in [&*en::T, &*cn::T, &*tw::T] {
             for (key, value) in table.iter() {
                 if let Some(found) = re.find(value) {
@@ -380,7 +371,7 @@ mod test {
         // while the Chinese tables write the same placeholders as `<ID>@public`, and a
         // stealth build shows its UI in English or Chinese -- both are covered for the
         // product name by the tests above.
-        let query = hbb_common::regex::Regex::new(r"\?(\w+)=").unwrap();
+        let query = hostbase::regex::Regex::new(r"\?(\w+)=").unwrap();
         for table in [&*en::T] {
             for key in ["id_input_tip", "web_id_input_tip"] {
                 let value = table[key];
@@ -405,7 +396,7 @@ mod test {
         // product. The source of a table entry is the English text of the same entry, or
         // the key itself when the key *is* that text (upstream keys are the literal
         // English a caller passes, and only some of them are entries of the en table).
-        let product = hbb_common::regex::Regex::new(r"(?i)\brus?t?desk\b").unwrap();
+        let product = hostbase::regex::Regex::new(r"(?i)\brus?t?desk\b").unwrap();
         for table in [&*cn::T, &*tw::T] {
             for (key, value) in table.iter() {
                 if !value.contains(APP_PLACEHOLDER) {

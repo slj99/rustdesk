@@ -5,21 +5,21 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_hbb/common.dart';
-import 'package:flutter_hbb/common/widgets/audio_input.dart';
-import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
-import 'package:flutter_hbb/consts.dart';
-import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
-import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/page_body.dart';
-import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
-import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
-import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
-import 'package:flutter_hbb/mobile/widgets/dialog.dart';
-import 'package:flutter_hbb/models/platform_model.dart';
-import 'package:flutter_hbb/models/printer_model.dart';
-import 'package:flutter_hbb/models/server_model.dart';
-import 'package:flutter_hbb/models/shortcut_model.dart';
-import 'package:flutter_hbb/models/state_model.dart';
+import 'package:hostcore_app/common.dart';
+import 'package:hostcore_app/common/widgets/audio_input.dart';
+import 'package:hostcore_app/common/widgets/setting_widgets.dart';
+import 'package:hostcore_app/consts.dart';
+import 'package:hostcore_app/desktop/pages/desktop_home_page.dart';
+import 'package:hostcore_app/common/widgets/keyboard_shortcuts/page_body.dart';
+import 'package:hostcore_app/desktop/pages/desktop_keyboard_shortcuts_page.dart';
+import 'package:hostcore_app/desktop/pages/desktop_tab_page.dart';
+import 'package:hostcore_app/desktop/widgets/remote_toolbar.dart';
+import 'package:hostcore_app/mobile/widgets/dialog.dart';
+import 'package:hostcore_app/models/platform_model.dart';
+import 'package:hostcore_app/models/printer_model.dart';
+import 'package:hostcore_app/models/server_model.dart';
+import 'package:hostcore_app/models/shortcut_model.dart';
+import 'package:hostcore_app/models/state_model.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -2641,7 +2641,7 @@ class _AboutState extends State<_About> {
       final scrollController = ScrollController();
       return SingleChildScrollView(
         controller: scrollController,
-        child: _Card(title: translate('About RustDesk'), children: [
+        child: _Card(title: translate('About %APP%'), children: [
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2663,7 +2663,7 @@ class _AboutState extends State<_About> {
                       .marginSymmetric(vertical: 4.0)),
               InkWell(
                   onTap: () {
-                    launchUrlString('https://rustdesk.com/privacy.html');
+                    launchUrlString('');
                   },
                   child: Text(
                     translate('Privacy Statement'),
@@ -2671,7 +2671,7 @@ class _AboutState extends State<_About> {
                   ).marginSymmetric(vertical: 4.0)),
               InkWell(
                   onTap: () {
-                    launchUrlString('https://rustdesk.com');
+                    launchUrlString('');
                   },
                   child: Text(
                     translate('Website'),

@@ -14,7 +14,7 @@ use sciter::{
     Value,
 };
 
-use hbb_common::{
+use hostbase::{
     allow_err, log, rendezvous_proto::ConnType,
 };
 use base::{
@@ -898,7 +898,7 @@ impl SciterSession {
     }
 
     fn version_cmp(&self, v1: String, v2: String) -> i32 {
-        (hbb_common::get_version_number(&v1) - hbb_common::get_version_number(&v2)) as i32
+        (hostbase::get_version_number(&v1) - hostbase::get_version_number(&v2)) as i32
     }
 
     fn get_printer_names(&self) -> Value {

@@ -1,5 +1,5 @@
 # Rewrites the Windows desktop version resource (flutter/windows/runner/Runner.rc) with this
-# build's identity, the same RUSTDESK_STEALTH_APP_NAME / RUSTDESK_STEALTH_ORG the rust side
+# build's identity, the same HOSTCORE_STEALTH_APP_NAME / HOSTCORE_STEALTH_ORG the rust side
 # reads. Those six fields are exactly what a file-properties dialog shows for the desktop
 # exe: CompanyName ("Purslane Tech Pte. Ltd."), FileDescription and ProductName ("RustDesk
 # Remote Desktop" / "RustDesk"), InternalName, OriginalFilename and a LegalCopyright naming
@@ -13,8 +13,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Tree) { $Tree = Split-Path -Parent $PSScriptRoot }
-if (-not $App) { $App = $env:RUSTDESK_STEALTH_APP_NAME }
-if (-not $Org) { $Org = $env:RUSTDESK_STEALTH_ORG }
+if (-not $App) { $App = $env:HOSTCORE_STEALTH_APP_NAME }
+if (-not $Org) { $Org = $env:HOSTCORE_STEALTH_ORG }
 $rc = Join-Path $Tree 'flutter\windows\runner\Runner.rc'
 if (-not (Test-Path -LiteralPath $rc)) { throw "no Runner.rc at $rc" }
 
@@ -26,7 +26,7 @@ if ($Mode -eq 'restore') {
 if (-not $App) {
     # No identity to apply: an empty `stealth-app` workflow input is a legitimate build that
     # keeps upstream's names, so say so and leave the tracked file alone.
-    "::note no -App and no RUSTDESK_STEALTH_APP_NAME, keeping the upstream version resource"
+    "::note no -App and no HOSTCORE_STEALTH_APP_NAME, keeping the upstream version resource"
     exit 0
 }
 if (-not $Org) { $Org = $App }

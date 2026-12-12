@@ -1,5 +1,5 @@
 use super::*;
-use hbb_common::password_security::symmetric_crypt;
+use hostbase::password_security::symmetric_crypt;
 
 #[test]
 fn id_credentials_saved_before_direct_ip_support_remain_readable() {

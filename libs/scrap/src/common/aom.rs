@@ -10,7 +10,7 @@ use crate::codec::{base_bitrate, codec_thread_num};
 use crate::{codec::EncoderApi, EncodeFrame, STRIDE_ALIGN};
 use crate::{common::GoogleImage, generate_call_macro, generate_call_ptr_macro, Error, Result};
 use crate::{EncodeInput, EncodeYuvFormat, Pixfmt};
-use hbb_common::{
+use hostbase::{
     anyhow::{anyhow, Context},
     bytes::Bytes,
     log, ResultType,

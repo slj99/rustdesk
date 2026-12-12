@@ -3,7 +3,7 @@ use dbus::{
     blocking::{stdintf::org_freedesktop_dbus::Properties, Connection},
     Path,
 };
-use hbb_common::{
+use hostbase::{
     anyhow::{ensure, Context},
     timeout, tokio, users, whoami, ResultType,
 };

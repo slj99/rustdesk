@@ -1,6 +1,6 @@
 use std::ptr;
 
-use hbb_common::libc::c_void;
+use hostbase::libc::c_void;
 
 use super::ffi::*;
 

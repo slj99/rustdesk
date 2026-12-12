@@ -16,7 +16,7 @@ use objc::{
 };
 use sciter::{make_args, Host};
 
-use hbb_common::log;
+use hostbase::log;
 
 static APP_HANDLER_IVAR: &str = "GoDeskAppHandler";
 

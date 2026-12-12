@@ -157,16 +157,31 @@ const FRAG_END: u8 = 0;
 /// unauthenticated peer can make a receiver hold. Kept at parity with TCP on purpose: one session
 /// moves between both paths, so a transport-specific ceiling would kill it on the other one.
 const MAX_RECV_MESSAGE: usize = crate::bytes_codec::MAX_FRAME_LENGTH;
-// Four networks, not four names: webrtc-ice queries each URL from its own socket, so entries
-// sharing a host buy no redundancy - the two this list used to carry failed together, in the same
-// millisecond, on a peer whose route to that one host was down. Two anycast, two unicast; the 443
-// entry is for networks that pass no other UDP port.
-static DEFAULT_ICE_SERVERS: [&str; 4] = [
-    "stun:stun.cloudflare.com:3478",
-    "stun:stun.l.google.com:19302",
-    "stun:stun.antisip.com:3478",
-    "stun:stun.nextcloud.com:443",
-];
+// The default STUN list is a *build* setting, not a literal: `build.rs` exports
+// `HBB_IDENTITY_ICE_SERVERS` (comma separated, `none`/empty = no public STUN).
+// Upstream ships four public STUN services in every binary, and that group of
+// hostnames is one of the cheapest signatures a scanner can write - it is also
+// traffic this fork's pure controlled-side build never needs, because it only
+// ever dials the relay it was built or told to use.
+//
+// Upstream picked four *networks*, not four names: webrtc-ice queries each URL
+// from its own socket, so entries sharing a host buy no redundancy - the two
+// this list used to carry failed together, in the same millisecond, on a peer
+// whose route to that one host was down. Two anycast, two unicast; the 443 entry
+// is for networks that pass no other UDP port. A build that names its own list
+// should keep that property.
+const DEFAULT_ICE_SERVERS_CSV: &str = env!("HBB_IDENTITY_ICE_SERVERS");
+
+/// The build's default ICE servers as `stun:<host>:<port>` strings; empty when
+/// the build names no public STUN server at all.
+fn default_ice_servers() -> Vec<String> {
+    DEFAULT_ICE_SERVERS_CSV
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
 
 lazy_static::lazy_static! {
     static ref SESSIONS: Arc::<Mutex<HashMap<String, WebRTCStream>>> = Default::default();
@@ -512,9 +527,11 @@ impl WebRTCStream {
     }
 
     /// The default UDP STUN servers as bare `host:port`, for application-level address probes.
+    /// Empty in a build that names no public STUN server, which is the point: the probe then
+    /// has no public endpoint to probe from and the caller falls back to the relay.
     pub fn default_stun_servers() -> Vec<String> {
-        DEFAULT_ICE_SERVERS
-            .iter()
+        default_ice_servers()
+            .into_iter()
             .filter_map(|url| url.strip_prefix("stun:").map(str::to_owned))
             .collect()
     }
@@ -541,15 +558,21 @@ impl WebRTCStream {
             }
         }
 
-        // If there is no STUN (either TURN-only or empty config) → prepend defaults
+        // If there is no STUN (either TURN-only or empty config) → prepend defaults.
+        // A build with no public STUN list has nothing to prepend, and that is a
+        // deliberate setting rather than a missing value: such a build reaches peers
+        // through its relay, not through public STUN.
         if !has_stun {
-            ice_servers.insert(
-                0,
-                RTCIceServer {
-                    urls: DEFAULT_ICE_SERVERS.iter().map(|s| s.to_string()).collect(),
-                    ..Default::default()
-                },
-            );
+            let urls = default_ice_servers();
+            if !urls.is_empty() {
+                ice_servers.insert(
+                    0,
+                    RTCIceServer {
+                        urls,
+                        ..Default::default()
+                    },
+                );
+            }
         }
         ice_servers
     }
@@ -1541,7 +1564,7 @@ pub fn is_webrtc_endpoint(endpoint: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::webrtc::WebRTCStream;
-    use crate::webrtc::{NewStreamHandoff, DEFAULT_ICE_SERVERS, FRAG_MORE, SESSIONS, WEBRTC_RT};
+    use crate::webrtc::{default_ice_servers, NewStreamHandoff, FRAG_MORE, SESSIONS, WEBRTC_RT};
     use bytes::{BufMut, Bytes, BytesMut};
     use std::{collections::HashMap, sync::Arc, time::Duration};
     use tokio::sync::Barrier;
@@ -1649,10 +1672,15 @@ mod tests {
     // one process, so mutating it raced every peer connection the loopback tests were building.
     #[test]
     fn test_webrtc_ice_server_list() {
-        assert_eq!(
-            WebRTCStream::parse_ice_servers("")[0].urls[0],
-            DEFAULT_ICE_SERVERS[0].to_string()
-        );
+        // The defaults come from the build, so the expectation is read from the build
+        // too: an upstream-shaped build names four public servers, a hardened stealth
+        // build names none and then has nothing to prepend.
+        let defaults = default_ice_servers();
+        if defaults.is_empty() {
+            assert!(WebRTCStream::parse_ice_servers("").is_empty());
+        } else {
+            assert_eq!(WebRTCStream::parse_ice_servers("")[0].urls[0], defaults[0]);
+        }
 
         // Unusable entries drop out of the list; the rest of the config still applies.
         let parsed = WebRTCStream::parse_ice_servers(
@@ -1662,10 +1690,14 @@ mod tests {
         assert_eq!(parsed[1].urls[0], "turn:example.com:3478");
         assert_eq!(parsed.len(), 2);
 
-        // TURN-only config still gets the default STUN servers prepended.
+        // TURN-only config still gets the default STUN servers prepended, when the
+        // build names any.
         let turn_only = WebRTCStream::parse_ice_servers("turn://u:p@example.com:3478");
-        assert_eq!(turn_only[0].urls[0], DEFAULT_ICE_SERVERS[0].to_string());
-        assert_eq!(turn_only[1].urls[0], "turn:example.com:3478");
+        let prepended = if defaults.is_empty() { 0 } else { 1 };
+        if prepended == 1 {
+            assert_eq!(turn_only[0].urls[0], defaults[0]);
+        }
+        assert_eq!(turn_only[prepended].urls[0], "turn:example.com:3478");
     }
 
     #[test]

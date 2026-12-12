@@ -17,7 +17,7 @@ use tokio::{
 
 use crate::message_proto::*;
 // https://doc.rust-lang.org/std/os/windows/fs/trait.MetadataExt.html
-use hbb_common::{
+use hostbase::{
     anyhow::anyhow,
     bail,
     compress::{compress, decompress},
@@ -996,7 +996,7 @@ impl TransferJob {
         Ok((last_modified, meta.len()))
     }
 
-    async fn init_data_stream(&mut self, stream: &mut hbb_common::Stream) -> ResultType<()> {
+    async fn init_data_stream(&mut self, stream: &mut hostbase::Stream) -> ResultType<()> {
         if self.open_data_stream().await? {
             return Ok(());
         }
@@ -1458,7 +1458,7 @@ pub fn get_job_immutable(id: i32, jobs: &[TransferJob]) -> Option<&TransferJob> 
     jobs.iter().find(|x| x.id() == id)
 }
 
-async fn init_jobs(jobs: &mut Vec<TransferJob>, stream: &mut hbb_common::Stream) -> ResultType<()> {
+async fn init_jobs(jobs: &mut Vec<TransferJob>, stream: &mut hostbase::Stream) -> ResultType<()> {
     for job in jobs.iter_mut() {
         if job.is_last_job {
             continue;
@@ -1474,7 +1474,7 @@ async fn init_jobs(jobs: &mut Vec<TransferJob>, stream: &mut hbb_common::Stream)
 
 pub async fn handle_read_jobs(
     jobs: &mut Vec<TransferJob>,
-    stream: &mut hbb_common::Stream,
+    stream: &mut hostbase::Stream,
 ) -> ResultType<String> {
     init_jobs(jobs, stream).await?;
 
@@ -1747,7 +1747,7 @@ mod tests {
             id,
             JobType::Generic,
             "/fake/remote".to_string(),
-            DataSource::FilePath(std::env::temp_dir().join(format!("rustdesk_validation_{id}"))),
+            DataSource::FilePath(std::env::temp_dir().join(format!("hostcore_validation_{id}"))),
             0,
             false,
             true,
@@ -1781,7 +1781,7 @@ mod tests {
 
     #[test]
     fn path_traversal_e2e_write_rejects_relative_escape() {
-        let tmp_root = TestTempDir::new("rustdesk_e2e_relative");
+        let tmp_root = TestTempDir::new("hostcore_e2e_relative");
         let downloads = tmp_root.join("downloads");
         std::fs::create_dir_all(&downloads).expect("create downloads dir");
 
@@ -1793,7 +1793,7 @@ mod tests {
 
     #[test]
     fn path_traversal_e2e_write_rejects_absolute_path() {
-        let tmp_root = TestTempDir::new("rustdesk_e2e_absolute");
+        let tmp_root = TestTempDir::new("hostcore_e2e_absolute");
         let downloads = tmp_root.join("downloads");
         let absolute_target = tmp_root.join("fake_ssh").join("authorized_keys");
         std::fs::create_dir_all(&downloads).expect("create downloads dir");
@@ -1807,7 +1807,7 @@ mod tests {
     #[test]
     #[cfg_attr(windows, ignore = "requires symlink privilege to create test symlink")]
     fn path_traversal_e2e_write_rejects_symlink_escape() {
-        let tmp_root = TestTempDir::new("rustdesk_e2e_symlink");
+        let tmp_root = TestTempDir::new("hostcore_e2e_symlink");
         let downloads = tmp_root.join("downloads");
         let outside = tmp_root.join("outside");
         let escaped_target = outside.join("escape.txt");
@@ -1871,7 +1871,7 @@ mod tests {
 
     #[test]
     fn rename_file_rejects_invalid_new_name() {
-        let tmp_root = TestTempDir::new("rustdesk_rename_invalid");
+        let tmp_root = TestTempDir::new("hostcore_rename_invalid");
         let src = tmp_root.join("source.txt");
         std::fs::create_dir_all(&tmp_root.path).expect("create temp dir");
         std::fs::write(&src, b"content").expect("create source file");
@@ -1906,7 +1906,7 @@ mod tests {
 
     #[test]
     fn rename_file_accepts_valid_new_name() {
-        let tmp_root = TestTempDir::new("rustdesk_rename_ok");
+        let tmp_root = TestTempDir::new("hostcore_rename_ok");
         let src = tmp_root.join("rename_src.txt");
         let dst = tmp_root.join("renamed.txt");
         std::fs::create_dir_all(&tmp_root.path).expect("create temp dir");
@@ -1921,7 +1921,7 @@ mod tests {
 
     #[test]
     fn write_confirmation_compares_modified_time_in_seconds() {
-        let tmp_root = TestTempDir::new("rustdesk_digest_secs");
+        let tmp_root = TestTempDir::new("hostcore_digest_secs");
         std::fs::create_dir_all(&tmp_root.path).expect("create temp dir");
         let file = tmp_root.join("same.txt");
         std::fs::write(&file, b"content").expect("create file");

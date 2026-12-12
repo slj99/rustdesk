@@ -1,6 +1,6 @@
 use super::{GenericService, VideoFrameController, VideoSource};
 use base::message_proto::Message;
-use hbb_common::{bail, ResultType};
+use hostbase::{bail, ResultType};
 use scrap::{
     codec::{Encoder, EncoderCfg, BR_BALANCED, BR_BEST, BR_SPEED},
     record::Recorder,
@@ -257,13 +257,13 @@ impl<'a> StaticRefresh<'a> {
                     self.repeat_no_outputs += 1;
                     self.repeat_failures += 1;
                     if error.is::<scrap::VpxNoOutput>() {
-                        hbb_common::throttled_log!(
+                        hostbase::throttled_log!(
                             Duration::from_secs(60),
                             trace,
                             "static refresh produced no output: {error:?}"
                         );
                     } else {
-                        hbb_common::throttled_log!(
+                        hostbase::throttled_log!(
                             Duration::from_secs(60),
                             debug,
                             "static refresh failed ({}): {error:?}",
@@ -296,7 +296,7 @@ mod tests {
     use super::*;
     use crate::server::{connection::ConnInner, service::Service};
     use base::message_proto::VideoFrame;
-    use hbb_common::tokio::sync::mpsc;
+    use hostbase::tokio::sync::mpsc;
     use scrap::{
         codec::{EncoderApi, EncoderCfg, BR_BALANCED},
         vpxcodec::{VpxEncoderConfig, VpxVideoCodecId},

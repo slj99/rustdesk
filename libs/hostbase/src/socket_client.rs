@@ -164,10 +164,19 @@ pub async fn connect_tcp_local<
     if let Some(target_addr) = target.resolve() {
         if let Some(local_addr) = local {
             if local_addr.is_ipv6() && target_addr.is_ipv4() {
-                let resolved_target = query_nip_io(target_addr).await?;
-                return Ok(Stream::Tcp(
-                    FramedStream::new(resolved_target, Some(local_addr), ms_timeout).await?,
-                ));
+                // A v6-only local socket cannot reach a bare IPv4 peer unless the
+                // build names a translation domain; without one this connection
+                // simply stays v4, which is what it would have done before.
+                match query_punch_domain(target_addr).await {
+                    Ok(resolved_target) => {
+                        return Ok(Stream::Tcp(
+                            FramedStream::new(resolved_target, Some(local_addr), ms_timeout).await?,
+                        ))
+                    }
+                    Err(e) => {
+                        log::debug!("No IPv6 translation for {target_addr}: {e:?}");
+                    }
+                }
             }
         }
     }
@@ -185,19 +194,36 @@ pub fn is_ipv4(target: &TargetAddr<'_>) -> bool {
     }
 }
 
+/// The public IPv6-translation domain this build may use, from `build.rs`.
+///
+/// Upstream hardcodes one such service (`nip.io`): it synthesizes an IPv6 address
+/// for an IPv4 peer so a v6-only host can still hole-punch to it. The domain name
+/// is a network-visible literal that appears in DNS traffic *and* in the binary,
+/// so the build names it - and a build that names nothing skips the translation
+/// instead of dialing a third party's DNS.
 #[inline]
-pub async fn query_nip_io(addr: &SocketAddr) -> ResultType<SocketAddr> {
-    tokio::net::lookup_host(format!("{}.nip.io:{}", addr.ip(), addr.port()))
+pub fn punch_domain() -> &'static str {
+    env!("HBB_IDENTITY_PUNCH_DOMAIN")
+}
+
+#[inline]
+pub async fn query_punch_domain(addr: &SocketAddr) -> ResultType<SocketAddr> {
+    let domain = punch_domain();
+    if domain.is_empty() {
+        return Err(anyhow::anyhow!("this build names no IPv6 translation domain"));
+    }
+    tokio::net::lookup_host(format!("{}.{}:{}", addr.ip(), domain, addr.port()))
         .await?
         .find(|x| x.is_ipv6())
-        .context("Failed to get ipv6 from nip.io")
+        .context("Failed to get ipv6 from the translation domain")
 }
 
 #[inline]
 pub fn ipv4_to_ipv6(addr: String, ipv4: bool) -> String {
-    if !ipv4 && crate::is_ipv4_str(&addr) {
+    let domain = punch_domain();
+    if !domain.is_empty() && !ipv4 && crate::is_ipv4_str(&addr) {
         if let Some(ip) = addr.split(':').next() {
-            return addr.replace(ip, &format!("{ip}.nip.io"));
+            return addr.replace(ip, &format!("{ip}.{domain}"));
         }
     }
     addr
@@ -307,30 +333,49 @@ mod tests {
 
     #[tokio::main(flavor = "current_thread")]
     async fn test_nat64_async() {
+        // Expectations are written from the build's translation domain, because that
+        // is what the function uses: an upstream-shaped build names one, a hardened
+        // build names none and the address is left alone.
+        let domain = punch_domain();
+        let expect = |ip: &str| -> String {
+            if domain.is_empty() { ip.to_owned() } else { format!("{ip}.{domain}") }
+        };
         assert_eq!(ipv4_to_ipv6("1.1.1.1".to_owned(), true), "1.1.1.1");
-        assert_eq!(ipv4_to_ipv6("1.1.1.1".to_owned(), false), "1.1.1.1.nip.io");
+        assert_eq!(ipv4_to_ipv6("1.1.1.1".to_owned(), false), expect("1.1.1.1"));
         assert_eq!(
             ipv4_to_ipv6("1.1.1.1:8080".to_owned(), false),
-            "1.1.1.1.nip.io:8080"
+            if domain.is_empty() {
+                "1.1.1.1:8080".to_owned()
+            } else {
+                format!("1.1.1.1.{domain}:8080")
+            }
         );
         assert_eq!(
-            ipv4_to_ipv6("rustdesk.com".to_owned(), false),
-            "rustdesk.com"
+            ipv4_to_ipv6("example.com".to_owned(), false),
+            "example.com"
         );
-        if ("rustdesk.com:80")
+        if domain.is_empty() {
+            assert!(query_punch_domain(&"1.1.1.1:80".parse().unwrap())
+                .await
+                .is_err());
+            return;
+        }
+        if ("example.com:80")
             .to_socket_addrs()
             .unwrap()
             .next()
             .unwrap()
             .is_ipv6()
         {
-            assert!(query_nip_io(&"1.1.1.1:80".parse().unwrap())
+            assert!(query_punch_domain(&"1.1.1.1:80".parse().unwrap())
                 .await
                 .unwrap()
                 .is_ipv6());
             return;
         }
-        assert!(query_nip_io(&"1.1.1.1:80".parse().unwrap()).await.is_err());
+        assert!(query_punch_domain(&"1.1.1.1:80".parse().unwrap())
+            .await
+            .is_err());
     }
 
     #[test]

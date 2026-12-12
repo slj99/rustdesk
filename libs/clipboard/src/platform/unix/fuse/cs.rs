@@ -31,7 +31,7 @@ use std::{
 };
 
 use fuser::{ReplyDirectory, FUSE_ROOT_ID};
-use hbb_common::log;
+use hostbase::log;
 use parking_lot::{Condvar, Mutex};
 
 use crate::{

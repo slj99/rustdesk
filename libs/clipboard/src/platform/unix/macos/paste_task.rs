@@ -3,7 +3,7 @@ use crate::{
     send_data, ClipboardFile, CliprdrError, ProgressPercent,
 };
 use base::fs::join_validated_path;
-use hbb_common::{allow_err, log, tokio::time::Instant};
+use hostbase::{allow_err, log, tokio::time::Instant};
 use objc2::rc::Id;
 use objc2_foundation::NSProgress;
 use std::{

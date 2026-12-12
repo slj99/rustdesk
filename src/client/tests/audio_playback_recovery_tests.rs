@@ -4,7 +4,7 @@ use crate::client::{
 };
 use cpal::StreamError;
 use crossbeam_queue::SegQueue;
-use hbb_common::tokio::time::Instant;
+use hostbase::tokio::time::Instant;
 
 type PendingOutput = (
     Arc<AtomicBool>,

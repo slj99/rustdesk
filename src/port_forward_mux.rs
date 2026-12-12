@@ -1,4 +1,4 @@
-use hbb_common::{
+use hostbase::{
     bytes::Bytes,
     log,
     tokio::{
@@ -41,8 +41,8 @@ pub fn effective_window(advertised: u32) -> u32 {
 
 /// For a tunnel's stream once multiplexing is agreed, on both sides. The
 /// WebSocket and WebRTC codecs carry caps of their own.
-pub fn cap_packet_size(stream: &mut hbb_common::Stream) {
-    if let hbb_common::Stream::Tcp(s) = stream {
+pub fn cap_packet_size(stream: &mut hostbase::Stream) {
+    if let hostbase::Stream::Tcp(s) = stream {
         s.0.codec_mut().set_max_packet_length(MAX_PACKET);
     }
 }
@@ -415,7 +415,7 @@ pub use tunnel::{Claim, Tunnel};
 mod tunnel {
     use super::*;
     use crate::client::Interface;
-    use hbb_common::{
+    use hostbase::{
         config::READ_TIMEOUT,
         protobuf::Message as _,
         tokio::net::TcpStream,
@@ -542,7 +542,7 @@ mod tunnel {
             prebuf: Vec<u8>,
         ) -> ResultType<()> {
             if self.sink.is_closed() {
-                hbb_common::bail!("port forward tunnel is gone");
+                hostbase::bail!("port forward tunnel is gone");
             }
             let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
             let credit = Arc::new(SendCredit::new(INITIAL_WINDOW));
@@ -550,7 +550,7 @@ mod tunnel {
             let id = {
                 let mut channels = self.channels.lock().unwrap();
                 if channels.len() >= MAX_CHANNELS {
-                    hbb_common::bail!("too many port forward channels");
+                    hostbase::bail!("too many port forward channels");
                 }
                 // Once the counter has come all the way round it can land on
                 // a channel still up; fewer than MAX_CHANNELS are, so a free
@@ -879,7 +879,7 @@ mod tests {
     }
 
     use base::message_proto::{message, port_forward_channel};
-    use hbb_common::tokio::{self, io::AsyncReadExt, io::AsyncWriteExt, sync::mpsc};
+    use hostbase::tokio::{self, io::AsyncReadExt, io::AsyncWriteExt, sync::mpsc};
     use std::sync::{Arc, Mutex};
 
     struct Harness {
@@ -914,7 +914,7 @@ mod tests {
         Harness { data_rx, _control_rx: control_rx, _inbound_tx: inbound_tx, credit, local, _teardown: teardown, task }
     }
 
-    // `PortForwardData.data` is generated as `bytes::Bytes` (hbb_common builds
+    // `PortForwardData.data` is generated as `bytes::Bytes` (hostbase builds
     // rust-protobuf with the bytes feature), so it converts with `to_vec()`, not
     // `clone()`, and needs no wrapping when it becomes an `Inbound::Data`.
     fn frame_kind(m: &Message) -> (&'static str, i32, Vec<u8>) {
@@ -977,7 +977,7 @@ mod tests {
     mod tunnel {
         use super::*;
         use crate::port_forward_mux::{tunnel::TunnelHandle, Claim, Tunnel};
-        use hbb_common::{
+        use hostbase::{
             protobuf::Message as _,
             tcp::FramedStream,
             tokio::net::{TcpListener, TcpStream},
@@ -1088,7 +1088,7 @@ mod tests {
                 // nothing; the listener's `Tunnel` is what must end the peer.
                 drop(h);
                 drop(t);
-                let end = hbb_common::timeout(2000, peer.next()).await;
+                let end = hostbase::timeout(2000, peer.next()).await;
                 assert!(
                     matches!(end, Ok(None) | Ok(Some(Err(_)))),
                     "peer still connected: {:?}",
@@ -1192,7 +1192,7 @@ mod tests {
         fn a_tunnel_over_kcp_carries_frames_and_reports_its_close() {
             rt().block_on(async {
                 use crate::kcp_stream::KcpStream;
-                use hbb_common::tokio::net::UdpSocket;
+                use hostbase::tokio::net::UdpSocket;
                 use std::time::Duration;
                 let a = UdpSocket::bind("127.0.0.1:0").await.unwrap();
                 let b = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -1273,7 +1273,7 @@ mod tests {
         }
 
         use crate::server::port_forward_mux::PortForwardMux;
-        use hbb_common::tokio::time::Instant;
+        use hostbase::tokio::time::Instant;
 
         /// Stands in for `Connection`: one task owning the stream, draining
         /// `inner.tx` into it and dispatching inbound frames to the mux.

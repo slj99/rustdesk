@@ -7,7 +7,14 @@ pub use setup::{
 };
 
 #[cfg(target_os = "windows")]
-const RD_DRIVER_INF_PATH: &str = "drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf";
+fn rd_driver_inf_path() -> String {
+    // The driver package folder and the .inf inside it are named after this build's
+    // application name, like every other derived name (`<app>Service`, the ipc pipe,
+    // the config dir). A const here would put a product word in the binary for a path
+    // a stealth build never ships: no `drivers/` folder is in our packages at all.
+    let app = hostbase::config::DEFAULT_APP_NAME;
+    format!("drivers/{app}PrinterDriver/{app}PrinterDriver.inf")
+}
 
 #[cfg(target_os = "windows")]
 fn get_printer_name(app_name: &str) -> Vec<u16> {
@@ -19,7 +26,8 @@ fn get_printer_name(app_name: &str) -> Vec<u16> {
 
 #[cfg(target_os = "windows")]
 fn get_driver_name() -> Vec<u16> {
-    "RustDesk v4 Printer Driver"
+    // the driver's display name follows the app name for the same reason
+    format!("{} v4 Printer Driver", hostbase::config::DEFAULT_APP_NAME)
         .encode_utf16()
         .chain(Some(0))
         .collect()

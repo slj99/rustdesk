@@ -2,7 +2,7 @@ use super::{
     verify_update_metadata_with_options, ArtifactUrlPolicy, MetadataRequirements, TrustedUpdateKey,
     UpdateArtifactQuery, VerificationOptions, VerifiedUpdateArtifact,
 };
-use hbb_common::{anyhow::Context, bail, ResultType};
+use hostbase::{anyhow::Context, bail, ResultType};
 use serde_derive::Deserialize;
 
 #[derive(Clone, Copy)]

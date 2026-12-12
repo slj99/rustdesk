@@ -1,5 +1,5 @@
 use docopt::Docopt;
-use hbb_common::{
+use hostbase::{
     env_logger::{init_from_env, Env, DEFAULT_FILTER_ENV},
     log,
 };

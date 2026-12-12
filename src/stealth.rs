@@ -12,9 +12,9 @@
 //   3. marker       option `stealth-authorized` = `Y`     -> written by
 //                   `--stealth authorize`, i.e. "首次授权已完成"
 use base::config::keys;
-use hbb_common::config::Config;
+use hostbase::config::Config;
 // Not cfg'd: `apply_baked_server()` runs on Android/iOS too and logs there.
-use hbb_common::log;
+use hostbase::log;
 // Only the desktop option pushes need a map.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::collections::HashMap;
@@ -38,8 +38,8 @@ pub const OPTION_STEALTH_ALLOW_UI: &str = "stealth-allow-ui";
 pub const OPTION_STEALTH_ALLOW_CLIENT: &str = "stealth-allow-client";
 /// Re-assert the predefined server on every start (`Y` default, `N` = leave it alone).
 pub const OPTION_PIN_SERVER: &str = "stealth-pin-server";
-/// One-off escape hatch for a single process: `RUSTDESK_STEALTH_UI=1 <exe>`.
-pub const ENV_STEALTH_UI: &str = "RUSTDESK_STEALTH_UI";
+/// One-off escape hatch for a single process: `HOSTCORE_STEALTH_UI=1 <exe>`.
+pub const ENV_STEALTH_UI: &str = "HOSTCORE_STEALTH_UI";
 
 /// Watchdog switch (`Y` default, `N` retires the running watchdogs at their next
 /// check). Written by `--stealth guard on|off`.
@@ -57,10 +57,10 @@ pub const GUARD_INTERVAL_SECS: u64 = 20;
 /// builds) or by the next launch of the executable (portable builds).
 pub const GUARD_SLOTS: usize = 2;
 
-// Identity of this build comes from `RUSTDESK_STEALTH_APP_NAME` / `_ORG`, exported
+// Identity of this build comes from `HOSTCORE_STEALTH_APP_NAME` / `_ORG`, exported
 // by `build.rs` as `BUILD_APP_NAME` / `BUILD_ORG` (upstream's values when the
-// variables are unset). It is the same value `hbb_common::config::APP_NAME` is
-// initialised with -- `libs/hbb_common/build.rs` reads the same variables -- so one
+// variables are unset). It is the same value `hostbase::config::APP_NAME` is
+// initialised with -- `libs/hostbase/build.rs` reads the same variables -- so one
 // build-time setting renames everything at once: the app/config/log directories, the
 // config file names, the Windows service and its display name, the firewall rule, the
 // ipc pipes and unix sockets, the window titles and the uni-link scheme.
@@ -70,10 +70,34 @@ pub const GUARD_SLOTS: usize = 2;
 // inline (`concat!` needs a literal), so a renamed build leaves no name behind that a
 // scanner could match on.
 
+/// The application name *upstream* ships under, or the empty string when this build
+/// declares "I am not that client" (`HOSTCORE_STEALTH_UPSTREAM_APP_NAME=none`).
+///
+/// It exists so `common::is_custom_client()` can ask "is this the upstream client"
+/// without keeping upstream's name as a string in the artifact: a renamed build bakes
+/// the empty value, so the comparison is against its own name and always says "not
+/// upstream", which is exactly what the UI means by a custom client (no public
+/// server, no update card, no upstream links).
+pub const UPSTREAM_APP_NAME: &str = match option_env!("BUILD_UPSTREAM_APP_NAME") {
+    Some(v) => v,
+    None => "RustDesk",
+};
+
+/// Same idea for the reverse domain *upstream* ships under (`com.carriez`), empty for
+/// a build that renamed itself.
+///
+/// The macOS update path asks "is the installed bundle the public one" before it maps
+/// a bundle id to the public update package id. A renamed build bakes the empty value
+/// here, so that question answers "no" and the artifact carries no upstream bundle id.
+pub const UPSTREAM_ORG: &str = match option_env!("BUILD_UPSTREAM_ORG") {
+    Some(v) => v,
+    None => "com.carriez",
+};
+
 /// Options written by `--stealth authorize`, kept here so the CLI and the
 /// provisioning scripts agree on one list.
 ///
-/// The first three are what makes `hbb_common::password_security::hide_cm()`
+/// The first three are what makes `hostbase::password_security::hide_cm()`
 /// true: password-only access, permanent password only, and hiding the
 /// connection manager is allowed.
 pub const LOCKDOWN_OPTIONS: [(&str, &str); 8] = [
@@ -91,7 +115,7 @@ pub const LOCKDOWN_OPTIONS: [(&str, &str); 8] = [
 
 /// Server options baked into the binary at compile time, this is the
 /// "开机时预定义中转服务器" rule. Build with
-/// `RUSTDESK_STEALTH_SERVER` / `_KEY` / `_API` / `_RELAY` set (see
+/// `HOSTCORE_STEALTH_SERVER` / `_KEY` / `_API` / `_RELAY` set (see
 /// `stealth/build-windows.ps1 -Server ... -Key ...`), and every process of this
 /// installation writes them into its own config on startup: the ID/rendezvous
 /// server, its public key, the API server and an explicit relay server.
@@ -102,19 +126,19 @@ pub const LOCKDOWN_OPTIONS: [(&str, &str); 8] = [
 /// `match`, not `Option::unwrap_or`: `unwrap_or` is only const-stable since Rust
 /// 1.83 and this tree pins `rust-version = "1.75"` (the CI toolchain), where a call
 /// inside a `const` is E0015/E0658.
-pub const BAKED_SERVER: &str = match option_env!("RUSTDESK_STEALTH_SERVER") {
+pub const BAKED_SERVER: &str = match option_env!("HOSTCORE_STEALTH_SERVER") {
     Some(v) => v,
     None => "",
 };
-pub const BAKED_KEY: &str = match option_env!("RUSTDESK_STEALTH_KEY") {
+pub const BAKED_KEY: &str = match option_env!("HOSTCORE_STEALTH_KEY") {
     Some(v) => v,
     None => "",
 };
-pub const BAKED_API_SERVER: &str = match option_env!("RUSTDESK_STEALTH_API") {
+pub const BAKED_API_SERVER: &str = match option_env!("HOSTCORE_STEALTH_API") {
     Some(v) => v,
     None => "",
 };
-pub const BAKED_RELAY_SERVER: &str = match option_env!("RUSTDESK_STEALTH_RELAY") {
+pub const BAKED_RELAY_SERVER: &str = match option_env!("HOSTCORE_STEALTH_RELAY") {
     Some(v) => v,
     None => "",
 };
@@ -130,7 +154,7 @@ pub const SERVER_OPTIONS: [(&str, &str); 4] = [
 /// The spelling of "deliberately no value at all". A Windows environment block cannot
 /// hold a variable that is set to nothing (PowerShell's `$env:X = ''` deletes the
 /// variable), so a build asked for e.g. "no public key" is given the sentinel instead --
-/// `stealth/identity-env.ps1` writes it, `libs/hbb_common/build.rs` maps it back to the
+/// `stealth/identity-env.ps1` writes it, `libs/hostbase/build.rs` maps it back to the
 /// empty string, and these two places fold it here so the marker never becomes a
 /// customer-visible value. Note that `-` is also the "keep the current value" spelling of
 /// `--stealth server`, so the two entry points agree on it.
@@ -153,7 +177,7 @@ pub fn server_options() -> [(&'static str, &'static str); SERVER_OPTIONS.len()] 
 }
 
 /// Stealth's own options are compared against `Y` explicitly, because
-/// `hbb_common::config::option2bool()` treats an unknown name as "on unless N".
+/// `hostbase::config::option2bool()` treats an unknown name as "on unless N".
 #[inline]
 fn switch_on(value: &str) -> bool {
     value == "Y"
@@ -185,7 +209,7 @@ fn stealth_active(build: bool, mode: &str, env_ui: bool) -> bool {
 /// Is stealth active for this process run?
 ///
 /// A stealth build can still be switched off for debugging (`stealth-mode=N` or
-/// `RUSTDESK_STEALTH_UI=1`); a normal build can be switched on (`stealth-mode=Y`).
+/// `HOSTCORE_STEALTH_UI=1`); a normal build can be switched on (`stealth-mode=Y`).
 pub fn is_stealth() -> bool {
     stealth_active(
         STEALTH_BUILD,
@@ -597,7 +621,7 @@ fn guard_pid_alive(path: &std::path::Path) -> bool {
     if pid == std::process::id() {
         return true;
     }
-    use hbb_common::sysinfo::{Pid, System};
+    use hostbase::sysinfo::{Pid, System};
     let mut sys = System::new();
     sys.refresh_processes();
     sys.process(Pid::from_u32(pid)).is_some()
@@ -716,7 +740,7 @@ fn is_our_listener(name: &str, cmd: &[String], ours: &str, wanted: &[&str]) -> b
 /// process list directly works without `wmic`, on every platform.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn listener_up() -> bool {
-    use hbb_common::sysinfo::System;
+    use hostbase::sysinfo::System;
     let Some(ours) = our_exe_name() else {
         return false;
     };
@@ -1241,7 +1265,7 @@ mod tests {
     };
     // The parent module's imports are not names in a child module's scope.
     use base::config::keys;
-    use hbb_common::config::Config;
+    use hostbase::config::Config;
     // Only these three are desktop-only functions.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     use super::{ipc, merge_options, password_arg};
@@ -1272,7 +1296,7 @@ mod tests {
 
     #[test]
     fn a_baked_network_value_is_never_the_no_value_sentinel() {
-        // A build asked for "no public key at all" is given `RUSTDESK_STEALTH_KEY=none`,
+        // A build asked for "no public key at all" is given `HOSTCORE_STEALTH_KEY=none`,
         // because an environment variable cannot be empty on Windows. That word is a
         // marker, not a value, so it must never reach the customer's configuration.
         for &(key, baked) in server_options().iter() {
@@ -1361,7 +1385,7 @@ mod tests {
         // The question the watchdog has to answer every beat. Upstream's `check_process()`
         // asks `wmic.exe` on Windows and says "no" when wmic is gone, which made the
         // watchdog pile up `--server` processes that then killed each other's ipc pipe.
-        // These are the shapes `hbb_common::sysinfo` reports on Windows and linux.
+        // These are the shapes `hostbase::sysinfo` reports on Windows and linux.
         let cases: [(&str, &[&str], bool); 8] = [
             (
                 "stealth-soft.exe",

@@ -1,6 +1,6 @@
 use super::ffi::*;
 use super::Display;
-use hbb_common::libc;
+use hostbase::libc;
 use std::{io, ptr, slice};
 
 pub struct Capturer {

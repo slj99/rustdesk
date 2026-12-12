@@ -8,7 +8,7 @@
 #   sudo bash stealth/deploy-linux.sh -p <pw> -a DeskRelay      # a build renamed at build time
 set -euo pipefail
 
-# The build's identity: what `RUSTDESK_STEALTH_APP_NAME` was set to. The boot service,
+# The build's identity: what `HOSTCORE_STEALTH_APP_NAME` was set to. The boot service,
 # the desktop/autostart entries and the config directory all carry that name
 # (stealth/README.md §2.1), while the executable on disk may still be called `rustdesk`
 # (flutter's CMake `BINARY_NAME`), hence the separate -b.
@@ -73,7 +73,7 @@ case "$(uname -s)" in
 esac
 
 # 2. optional self-hosted server / fixed id
-#    (`-` keeps the current value; a build baked with RUSTDESK_STEALTH_SERVER
+#    (`-` keeps the current value; a build baked with HOSTCORE_STEALTH_SERVER
 #     already has these and re-asserts them on every start)
 if [ -n "$SERVER$KEY$API$RELAY" ]; then
   skip() { if [ -n "$1" ]; then printf '%s' "$1"; else printf '%s' '-'; fi; }

@@ -6,7 +6,7 @@ use std::{
 
 use sciter::Value;
 
-use hbb_common::{
+use hostbase::{
     allow_err,
     config::{LocalConfig, PeerConfig},
     log,
@@ -289,11 +289,11 @@ impl UI {
     }
 
     fn is_incoming_only(&self) -> bool {
-        hbb_common::config::is_incoming_only()
+        hostbase::config::is_incoming_only()
     }
 
     pub fn is_outgoing_only(&self) -> bool {
-        hbb_common::config::is_outgoing_only()
+        hostbase::config::is_outgoing_only()
     }
 
     pub fn is_custom_client(&self) -> bool {
@@ -301,19 +301,19 @@ impl UI {
     }
 
     pub fn is_disable_settings(&self) -> bool {
-        hbb_common::config::is_disable_settings()
+        hostbase::config::is_disable_settings()
     }
 
     pub fn is_disable_account(&self) -> bool {
-        hbb_common::config::is_disable_account()
+        hostbase::config::is_disable_account()
     }
 
     pub fn is_disable_installation(&self) -> bool {
-        hbb_common::config::is_disable_installation()
+        hostbase::config::is_disable_installation()
     }
 
     pub fn is_disable_ab(&self) -> bool {
-        hbb_common::config::is_disable_ab()
+        hostbase::config::is_disable_ab()
     }
 
     fn get_options(&self) -> Value {
@@ -620,7 +620,7 @@ impl UI {
     }
 
     fn is_ok_change_id(&self) -> bool {
-        hbb_common::machine_uid::get().is_ok()
+        hostbase::machine_uid::get().is_ok()
     }
 
     fn get_async_job_status(&self) -> String {
@@ -690,9 +690,9 @@ impl UI {
     fn generate_2fa_img_src(&self, data: String) -> String {
         let v = qrcode_generator::to_png_to_vec(data, qrcode_generator::QrCodeEcc::Low, 128)
             .unwrap_or_default();
-        let s = hbb_common::sodiumoxide::base64::encode(
+        let s = hostbase::sodiumoxide::base64::encode(
             v,
-            hbb_common::sodiumoxide::base64::Variant::Original,
+            hostbase::sodiumoxide::base64::Variant::Original,
         );
         format!("data:image/png;base64,{s}")
     }

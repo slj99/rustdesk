@@ -67,6 +67,11 @@ $llvm = 'C:\Program Files\LLVM\bin'
 $env:VCPKG_ROOT = 'D:\vcpkg'
 $env:VCPKG_INSTALLED_ROOT = 'D:\vcpkg\installed'
 $env:VCPKG_TARGET_TRIPLET = $triplet
+# Path hygiene (anti-detection layer 4), same helper as the other legs. Called
+# after the tool roots are in the environment, because those roots are exactly
+# what gets remapped away from the artifact.
+. (Join-Path $PSScriptRoot 'build-flags.ps1')
+Set-StealthRustFlags -Tree (Split-Path -Parent $PSScriptRoot) -Triple $target | Out-Null
 # libsodium-sys 0.2.7 picks its prebuilt by the HOST os, so a darwin cross-build gets
 # cargo:rustc-link-search=...\msvc\x64\Debug\v142 and "could not find native static library
 # sodium" at link time. SODIUM_LIB_DIR overrides that branch; the archive there is a stub
@@ -199,7 +204,7 @@ Pop-Location
 Get-Content "$log\$step" | Select-String -Pattern "^error|error\[|error:|cannot find|No such file|fatal|panic|finished|Finished" |
     Select-Object -First 40 | ForEach-Object { "  | " + $_.Line }
 if ($Only -eq 'build') {
-    $out = Join-Path $Tree "target\$target\$(if ($Profile -eq 'release') { 'release' } else { 'debug' })\liblibrustdesk.dylib"
+    $out = Join-Path $Tree "target\$target\$(if ($Profile -eq 'release') { 'release' } else { 'debug' })\libhostcore.dylib"
     if (Test-Path $out) {
         Get-Item $out | ForEach-Object {
             $b = [IO.File]::ReadAllBytes($_.FullName)[0..3]

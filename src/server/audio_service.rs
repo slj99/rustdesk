@@ -14,7 +14,7 @@
 
 use super::*;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-use hbb_common::anyhow::anyhow;
+use hostbase::anyhow::anyhow;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use magnum_opus::Application::LowDelay;
 use magnum_opus::{Channels::*, Encoder};
@@ -84,18 +84,18 @@ mod pa_impl {
     /// Reading the sample bytes back as `f32` needs a 4-byte aligned pointer.
     /// Returns an aligned copy only when `data` is not already aligned; `None`
     /// means the caller can reinterpret `data` where it is, with no copy.
-    fn align_to_32_if_needed(data: &[u8]) -> Option<hbb_common::mem::AlignedU8Vec> {
+    fn align_to_32_if_needed(data: &[u8]) -> Option<hostbase::mem::AlignedU8Vec> {
         if (data.as_ptr() as usize & 3) == 0 {
             return None;
         }
-        let mut buf = hbb_common::mem::aligned_u8_vec(data.len(), 4);
+        let mut buf = hostbase::mem::aligned_u8_vec(data.len(), 4);
         buf.extend_from_slice(data);
         Some(buf)
     }
 
     #[tokio::main(flavor = "current_thread")]
     pub async fn run(sp: EmptyExtraFieldService) -> ResultType<()> {
-        hbb_common::sleep(0.1).await; // one moment to wait for _pa ipc
+        hostbase::sleep(0.1).await; // one moment to wait for _pa ipc
         RESTARTING.store(false, Ordering::SeqCst);
         // The `_pa` ipc is served by the cm, which is not started at a login
         // screen, so connecting there fails and logs an error every second.
@@ -106,7 +106,7 @@ mod pa_impl {
             if !sp.ok() {
                 return Ok(());
             }
-            hbb_common::sleep(3.).await;
+            hostbase::sleep(3.).await;
         }
         #[cfg(target_os = "linux")]
         let mut stream = crate::ipc::connect(1000, "_pa").await?;
@@ -174,7 +174,7 @@ mod pa_impl {
                 };
                 send_f32(data, &mut encoder, &sp);
             } else {
-                hbb_common::sleep(0.1).await;
+                hostbase::sleep(0.1).await;
             }
         }
         Ok(())

@@ -1,5 +1,5 @@
 use crate::hbbs_http::create_http_client_with_url_strict;
-use hbb_common::{bail, log, ResultType};
+use hostbase::{bail, log, ResultType};
 use std::{
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
@@ -127,7 +127,7 @@ fn create_download_temp_file(final_path: &Path) -> ResultType<(std::fs::File, Pa
             ".{}.{}.{}.download",
             file_name,
             std::process::id(),
-            hbb_common::rand::random::<u64>()
+            hostbase::rand::random::<u64>()
         ));
         match std::fs::OpenOptions::new()
             .read(true)

@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use hbb_common::{bail, ResultType};
+use hostbase::{bail, ResultType};
 use std::{io, ptr::null_mut};
 use winapi::{
     shared::{

@@ -14,12 +14,12 @@
 # `flutter/ndk_*.sh`, `flutter/ios_arm64.sh`, `.github/workflows/bridge.yml`) instead of
 # re-implementing them, so a fix upstream makes to those scripts lands here for free.
 #
-# The one knob those entry points needed is `RUSTDESK_CARGO_EXTRA_FEATURES` (see `build.py`
+# The one knob those entry points needed is `HOSTCORE_CARGO_EXTRA_FEATURES` (see `build.py`
 # `get_features()` and the ndk/ios scripts): it appends cargo features no build.py flag knows
 # about, i.e. `stealth`. Set once in `env:` below.
 #
 # What you get per run (Actions -> Stealth Build -> Run workflow):
-#   windows x86_64   zip of the runnable folder  -> rustdesk.exe --silent-install, --stealth authorize
+#   windows x86_64   zip of the runnable folder  -> hostcore.exe --silent-install, --stealth authorize
 #                    + one self-extracting exe (stealth-<variant>-portable-windows-x86_64.exe),
 #                      the same bundle as a single file: see "Pack single-file portable" below
 #   linux  x86_64    .deb (+ the raw flutter bundle as a tar.gz)
@@ -28,7 +28,7 @@
 #   ios  aarch64     unsigned .ipa (link check only: iOS cannot host a session)
 #
 # Relay injection: fill the `stealth-server/-key/-api/-relay` inputs and the built binaries have
-# that relay compiled in (`RUSTDESK_STEALTH_*` -> `stealth::BAKED_*`), so nobody has to type a
+# that relay compiled in (`HOSTCORE_STEALTH_*` -> `stealth::BAKED_*`), so nobody has to type a
 # server into a UI. Empty input = not baked, same as before.
 #
 name: Stealth Build
@@ -43,47 +43,67 @@ on:
         type: choice
         options: [all, windows, linux, macos, android, ios]
       stealth-server:
-        description: "Baked rendezvous/signal server id or host (RUSTDESK_STEALTH_SERVER). Empty = not baked."
+        description: "Baked rendezvous/signal server id or host (HOSTCORE_STEALTH_SERVER). Empty = not baked."
         required: false
         default: ""
         type: string
       stealth-key:
-        description: "Public key of that server (RUSTDESK_STEALTH_KEY)."
+        description: "Public key of that server (HOSTCORE_STEALTH_KEY)."
         required: false
         default: ""
         type: string
       stealth-api:
-        description: "API server url (RUSTDESK_STEALTH_API), e.g. https://rs.example.com:21178."
+        description: "API server url (HOSTCORE_STEALTH_API), e.g. https://rs.example.com:21178."
         required: false
         default: ""
         type: string
       stealth-relay:
-        description: "Relay server (RUSTDESK_STEALTH_RELAY). Empty = reuse the rendezvous host."
+        description: "Relay server (HOSTCORE_STEALTH_RELAY). Empty = reuse the rendezvous host."
         required: false
         default: ""
         type: string
       stealth-app:
-        description: "Identity: app name, drives exe/service/config/window/uni-link names (RUSTDESK_STEALTH_APP_NAME). Empty = keep upstream `RustDesk`."
+        description: "Identity: app name, drives exe/service/config/window/uni-link names (HOSTCORE_STEALTH_APP_NAME). Empty = keep upstream `RustDesk`."
         required: false
         default: "DeskRelay"
         type: string
       stealth-org:
-        description: "Identity: organisation / bundle id, and the prefix of the android package name (RUSTDESK_STEALTH_ORG). Empty = keep upstream `com.carriez`."
+        description: "Identity: organisation / bundle id, and the prefix of the android package name (HOSTCORE_STEALTH_ORG). Empty = keep upstream `com.carriez`."
         required: false
         default: "com.deskrelay"
         type: string
       stealth-port-base:
-        description: "Identity: first of the four hbbs/hbbr ports; relay = +1, websockets = +2/+3 (RUSTDESK_STEALTH_PORT_BASE). Empty = keep upstream 21116-21119."
+        description: "Identity: first of the four hbbs/hbbr ports; relay = +1, websockets = +2/+3 (HOSTCORE_STEALTH_PORT_BASE). Empty = keep upstream 21116-21119."
         required: false
         default: "22116"
         type: string
       stealth-docs:
-        description: "Documentation host the translated help links point at (RUSTDESK_STEALTH_DOCS). Empty = no help links at all."
+        description: "Documentation host the translated help links point at (HOSTCORE_STEALTH_DOCS). Empty = no help links at all."
         required: false
         default: ""
         type: string
       stealth-ver-type:
-        description: "Update-check type name (RUSTDESK_STEALTH_VER_TYPE). Empty = keep upstream `rustdesk-client` / `rustdesk-server`."
+        description: "Update-check type name (HOSTCORE_STEALTH_VER_TYPE). Empty = keep upstream `rustdesk-client` / `rustdesk-server`."
+        required: false
+        default: ""
+        type: string
+      # The three public endpoints an upstream build dials without being told to. All
+      # default to empty, which the `none` sentinel below turns into "this build dials
+      # no public endpoint": no public STUN, no public IPv6-translation domain, no
+      # public api domain. That is the anti-detection stance; pass values to opt back
+      # in (stealth-ice-servers is a comma-separated list of stun:host:port).
+      stealth-ice-servers:
+        description: "Public STUN servers this build may name (HOSTCORE_STEALTH_ICE_SERVERS), comma separated. Empty = none."
+        required: false
+        default: ""
+        type: string
+      stealth-punch-domain:
+        description: "Public IPv6-translation domain used to reach IPv4 peers from a v6-only host (HOSTCORE_STEALTH_PUNCH_DOMAIN). Empty = none."
+        required: false
+        default: ""
+        type: string
+      stealth-public-domain:
+        description: "Domain treated as the public cloud, and the api fallback under it (HOSTCORE_STEALTH_PUBLIC_DOMAIN). Empty = no public cloud."
         required: false
         default: ""
         type: string
@@ -109,29 +129,35 @@ env:
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   FLUTTER_PATCH: ".github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
   # The stealth feature is cargo-level; no build.py flag exists for it, hence this.
-  RUSTDESK_CARGO_EXTRA_FEATURES: "stealth"
+  HOSTCORE_CARGO_EXTRA_FEATURES: "stealth"
   # Transient runner-side network errors should not fail a leg: cargo/rustup retry internally.
   CARGO_NET_RETRY: "5"
   CARGO_HTTP_MULTIPLEXING: "false"
   RUSTUP_MAX_RETRIES: "5"
   # Compile-time relay pin (src/stealth.rs BAKED_*). Empty string => nothing baked.
-  RUSTDESK_STEALTH_SERVER: ${{ inputs.stealth-server }}
-  RUSTDESK_STEALTH_KEY: ${{ inputs.stealth-key }}
-  RUSTDESK_STEALTH_API: ${{ inputs.stealth-api }}
-  RUSTDESK_STEALTH_RELAY: ${{ inputs.stealth-relay }}
-  # Build identity (libs/hbb_common/build.rs + build.rs + libs/portable/build.rs read these,
+  HOSTCORE_STEALTH_SERVER: ${{ inputs.stealth-server }}
+  HOSTCORE_STEALTH_KEY: ${{ inputs.stealth-key }}
+  HOSTCORE_STEALTH_API: ${{ inputs.stealth-api }}
+  HOSTCORE_STEALTH_RELAY: ${{ inputs.stealth-relay }}
+  # Build identity (libs/hostbase/build.rs + build.rs + libs/portable/build.rs read these,
   # and flutter/android/app/build.gradle derives the apk package/label from them). An empty
   # value keeps upstream's name, so a leg that wants the stock RustDesk identity is possible;
   # every leg of one run must use the same values -- they decide config paths, service names,
   # window titles, the uni-link scheme and the port block.
-  RUSTDESK_STEALTH_APP_NAME: ${{ inputs.stealth-app }}
-  RUSTDESK_STEALTH_ORG: ${{ inputs.stealth-org }}
-  RUSTDESK_STEALTH_PORT_BASE: ${{ inputs.stealth-port-base }}
+  HOSTCORE_STEALTH_APP_NAME: ${{ inputs.stealth-app }}
+  HOSTCORE_STEALTH_ORG: ${{ inputs.stealth-org }}
+  HOSTCORE_STEALTH_PORT_BASE: ${{ inputs.stealth-port-base }}
   # For these two, "empty" is a setting rather than "not set": no help links, no
   # update-check names. An Actions variable cannot be exported empty, so the `none`
-  # sentinel (libs/hbb_common/build.rs) is what spells it.
-  RUSTDESK_STEALTH_DOCS: ${{ inputs.stealth-docs || 'none' }}
-  RUSTDESK_STEALTH_VER_TYPE: ${{ inputs.stealth-ver-type || 'none' }}
+  # sentinel (libs/hostbase/build.rs) is what spells it.
+  HOSTCORE_STEALTH_DOCS: ${{ inputs.stealth-docs || 'none' }}
+  HOSTCORE_STEALTH_VER_TYPE: ${{ inputs.stealth-ver-type || 'none' }}
+  # Same "empty is a setting" rule for the public endpoints: with `none` the build has
+  # no public STUN list, no IPv6-translation domain and no public api domain, so the
+  # only host it can dial is the relay it was built or told to use.
+  HOSTCORE_STEALTH_ICE_SERVERS: "${{ inputs.stealth-ice-servers || 'none' }}"
+  HOSTCORE_STEALTH_PUNCH_DOMAIN: "${{ inputs.stealth-punch-domain || 'none' }}"
+  HOSTCORE_STEALTH_PUBLIC_DOMAIN: "${{ inputs.stealth-public-domain || 'none' }}"
 
 permissions:
   contents: read
@@ -339,17 +365,38 @@ jobs:
         shell: pwsh
         run: ./stealth/windows-brand.ps1
 
+      - name: Neutralize build paths (anti-detection)
+        # A release binary keeps the source path of every panic site and every
+        # `file!()`/`#[track_caller]` call site as plain rodata - our log macros print
+        # them at run time, and `strip` does not remove them. rustc rewrites those
+        # prefixes at compile time; this step exports the flags once so every later
+        # cargo run in the job (including the one inside `flutter build`) gets them.
+        # `stealth/build-flags.py` also re-adds the rustflags from .cargo/config.toml,
+        # which cargo drops as soon as the env var is set.
+        shell: bash
+        run: python3 stealth/build-flags.py --print-summary --github-env
+
+      - name: Neutralise build paths inside the prebuilt archives
+        # `--remap-path-prefix` only reaches paths rustc records. The C ports were
+        # compiled by vcpkg on this runner, and their object files already carry that
+        # build's tree (`.../vcpkg/buildtrees/ffmpeg/...`), which is then linked into our
+        # binary verbatim. The helper rewrites those prefixes with the same neutral names
+        # as above and the same byte length, so the archives stay valid; run twice, it
+        # finds nothing to do. Skips quietly on a leg that has no vcpkg tree.
+        shell: bash
+        run: python3 stealth/av-archive.py --apply --dir "${VCPKG_ROOT:-/nonexistent}/installed" || true
+
       - name: Build rustdesk
         # build.py = upstream's entry point: it builds libs/virtual_display/dylib, then
         # `cargo build --locked --features <get_features()> --lib --release`, then
         # `flutter build windows --release`, then copies dylib_virtual_display.dll next to the exe.
         # `--print-features` is what it would compile, so the log states the feature set up front
-        # (and shows that `stealth` really is in it -- it comes from RUSTDESK_CARGO_EXTRA_FEATURES).
+        # (and shows that `stealth` really is in it -- it comes from HOSTCORE_CARGO_EXTRA_FEATURES).
         run: |
           $FEATURES = python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features
           echo "cargo features: $FEATURES"
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
-          if (-not (Test-Path ./flutter/build/windows/x64/runner/Release/rustdesk.exe)) { throw "no windows build output" }
+          if (-not (Test-Path ./flutter/build/windows/x64/runner/Release/hostcore.exe)) { throw "no windows build output" }
           Move-Item ./flutter/build/windows/x64/runner/Release ./rustdesk
 
       - name: Smoke test the CLI the deploy scripts use
@@ -360,10 +407,10 @@ jobs:
         # `--version` out of the built exe).
         timeout-minutes: 3
         run: |
-          cmd /c "rustdesk\rustdesk.exe --stealth status > stealth-status.txt 2>&1"
+          cmd /c "rustdesk\hostcore.exe --stealth status > stealth-status.txt 2>&1"
           $code = $LASTEXITCODE
           Get-Content stealth-status.txt
-          if ($code -ne 0) { throw "rustdesk.exe --stealth status exited with $code" }
+          if ($code -ne 0) { throw "hostcore.exe --stealth status exited with $code" }
           if ((Get-Content stealth-status.txt -Raw) -notmatch 'stealth: build=') { throw "unexpected --stealth status output" }
 
       - name: Pack
@@ -389,15 +436,15 @@ jobs:
         # cargo-builds it -- libs/portable is a workspace member, so this reuses this job's cache.
         # The payload exe is renamed to stealth-<variant>.exe first: the packer's extraction dir
         # (%LOCALAPPDATA%\<exe stem>, src/main.rs app_dir_name) and the process name both follow
-        # that name, which is the point of a stealth build. The zip keeps rustdesk.exe, because the
+        # that name, which is the point of a stealth build. The zip keeps hostcore.exe, because the
         # installed flow (res/msi, stealth/deploy-windows.ps1) expects that name.
         run: |
           $main = "stealth-${{ env.VARIANT }}.exe"
-          Move-Item ./rustdesk/rustdesk.exe "./rustdesk/$main"
+          Move-Item ./rustdesk/hostcore.exe "./rustdesk/$main"
           python3 .\libs\portable\generate.py -f ./rustdesk -o ./libs/portable -e "./rustdesk/$main"
           if ($LASTEXITCODE -ne 0) { throw "generate.py exited with $LASTEXITCODE" }
-          if (-not (Test-Path ./target/release/rustdesk-portable-packer.exe)) { throw "no packer output" }
-          Move-Item ./target/release/rustdesk-portable-packer.exe ./stealth-${{ env.VARIANT }}-portable-windows-x86_64.exe
+          if (-not (Test-Path ./target/release/hostcore-portable-packer.exe)) { throw "no packer output" }
+          Move-Item ./target/release/hostcore-portable-packer.exe ./stealth-${{ env.VARIANT }}-portable-windows-x86_64.exe
           Get-Item ./stealth-${{ env.VARIANT }}-portable-windows-x86_64.exe |
             ForEach-Object { "single file: $($_.Name)  $([math]::Round($_.Length/1MB,1)) MB" }
 
@@ -586,15 +633,26 @@ jobs:
         if: ${{ env.VARIANT == 'hard' }}
         run: cargo check --locked --bins --features stealth
 
+      - name: Neutralize build paths (anti-detection)
+        # A release binary keeps the source path of every panic site and every
+        # `file!()`/`#[track_caller]` call site as plain rodata - our log macros print
+        # them at run time, and `strip` does not remove them. rustc rewrites those
+        # prefixes at compile time; this step exports the flags once so every later
+        # cargo run in the job (including the one inside `flutter build`) gets them.
+        # `stealth/build-flags.py` also re-adds the rustflags from .cargo/config.toml,
+        # which cargo drops as soon as the env var is set.
+        shell: bash
+        run: python3 stealth/build-flags.py --print-summary --github-env
+
       - name: Build only the cdylib
         # Cargo.toml declares crate-type = ["cdylib", "staticlib", "rlib"]; the linux flutter bundle
-        # installs only librustdesk.so, and producing all three is what overruns a runner's RAM at
+        # installs only libhostcore.so, and producing all three is what overruns a runner's RAM at
         # link time (upstream's linux job seds the same thing).
         run: sed -i 's/crate-type = \["cdylib", "staticlib", "rlib"\]/crate-type = ["cdylib"]/' Cargo.toml
 
       - name: Build rustdesk lib
         # Same feature set build.py would use (drm + drm-wake included), plus `stealth` from
-        # RUSTDESK_CARGO_EXTRA_FEATURES. Asking build.py keeps this cargo line and the deb
+        # HOSTCORE_CARGO_EXTRA_FEATURES. Asking build.py keeps this cargo line and the deb
         # step agreeing; the deb step asserts the staged binary really carries the drm markers
         # and packages the libdrmtap.so it builds from the pinned sha (meson/ninja/libdrm-dev
         # come from the apt list above).
@@ -612,7 +670,7 @@ jobs:
 
       - name: Smoke test the CLI the deploy scripts use
         # The bundle binary is what the deb installs, so prove the freshly linked
-        # librustdesk.so answers the CLI stealth/deploy-windows.ps1 and deploy-linux.sh use.
+        # libhostcore.so answers the CLI stealth/deploy-windows.ps1 and deploy-linux.sh use.
         timeout-minutes: 3
         run: |
           set +e
@@ -805,6 +863,27 @@ jobs:
           sed -i '' -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN};/" flutter/macos/Runner.xcodeproj/project.pbxproj
           echo "MACOSX_DEPLOYMENT_TARGET=${MIN}" >> "$GITHUB_ENV"
 
+      - name: Neutralize build paths (anti-detection)
+        # A release binary keeps the source path of every panic site and every
+        # `file!()`/`#[track_caller]` call site as plain rodata - our log macros print
+        # them at run time, and `strip` does not remove them. rustc rewrites those
+        # prefixes at compile time; this step exports the flags once so every later
+        # cargo run in the job (including the one inside `flutter build`) gets them.
+        # `stealth/build-flags.py` also re-adds the rustflags from .cargo/config.toml,
+        # which cargo drops as soon as the env var is set.
+        shell: bash
+        run: python3 stealth/build-flags.py --print-summary --github-env
+
+      - name: Neutralise build paths inside the prebuilt archives
+        # `--remap-path-prefix` only reaches paths rustc records. The C ports were
+        # compiled by vcpkg on this runner, and their object files already carry that
+        # build's tree (`.../vcpkg/buildtrees/ffmpeg/...`), which is then linked into our
+        # binary verbatim. The helper rewrites those prefixes with the same neutral names
+        # as above and the same byte length, so the archives stay valid; run twice, it
+        # finds nothing to do. Skips quietly on a leg that has no vcpkg tree.
+        shell: bash
+        run: python3 stealth/av-archive.py --apply --dir "${VCPKG_ROOT:-/nonexistent}/installed" || true
+
       - name: Build rustdesk
         # No --screencapturekit: that is cpal's ScreenCaptureKit audio backend, and upstream only
         # runs it on arm64 together with Flutter 3.44 (which drags in the `bridge-artifact-flutter-3.44`
@@ -977,6 +1056,27 @@ jobs:
         if: ${{ inputs.strip-brand && env.VARIANT == 'soft' }}
         run: bash stealth/strip-assets.sh
 
+      - name: Neutralize build paths (anti-detection)
+        # A release binary keeps the source path of every panic site and every
+        # `file!()`/`#[track_caller]` call site as plain rodata - our log macros print
+        # them at run time, and `strip` does not remove them. rustc rewrites those
+        # prefixes at compile time; this step exports the flags once so every later
+        # cargo run in the job (including the one inside `flutter build`) gets them.
+        # `stealth/build-flags.py` also re-adds the rustflags from .cargo/config.toml,
+        # which cargo drops as soon as the env var is set.
+        shell: bash
+        run: python3 stealth/build-flags.py --print-summary --github-env
+
+      - name: Neutralise build paths inside the prebuilt archives
+        # `--remap-path-prefix` only reaches paths rustc records. The C ports were
+        # compiled by vcpkg on this runner, and their object files already carry that
+        # build's tree (`.../vcpkg/buildtrees/ffmpeg/...`), which is then linked into our
+        # binary verbatim. The helper rewrites those prefixes with the same neutral names
+        # as above and the same byte length, so the archives stay valid; run twice, it
+        # finds nothing to do. Skips quietly on a leg that has no vcpkg tree.
+        shell: bash
+        run: python3 stealth/av-archive.py --apply --dir "${VCPKG_ROOT:-/nonexistent}/installed" || true
+
       - name: Build rustdesk lib
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -988,18 +1088,18 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          test -f ./target/${{ matrix.job.target }}/release/liblibrustdesk.so
+          test -f ./target/${{ matrix.job.target }}/release/libhostcore.so
           jni=./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}
-          # The name inside the apk follows RUSTDESK_STEALTH_NATIVE_LIB: `ffi.kt` loads
+          # The name inside the apk follows HOSTCORE_STEALTH_NATIVE_LIB: `ffi.kt` loads
           # `BuildConfig.NATIVE_LIB`, which `app/build.gradle` reads from that variable and
           # falls back to `hostcore`. So the default below has to stay equal to gradle's
           # fallback, or the loader looks for a name that is not in the package.
           # The cargo archive itself keeps its own name (the desktop builds link against it).
-          native="${RUSTDESK_STEALTH_NATIVE_LIB:-hostcore}"
+          native="${HOSTCORE_STEALTH_NATIVE_LIB:-hostcore}"
           mkdir -p "$jni"
           # a stale name would be packaged next to the new one and never loaded
           find "$jni" -name 'lib*.so' ! -name "lib$native.so" ! -name 'libc++_shared.so' -delete
-          cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so "$jni/lib$native.so"
+          cp ./target/${{ matrix.job.target }}/release/libhostcore.so "$jni/lib$native.so"
           cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.job.ndklib }}/libc++_shared.so" \
              "$jni/"
           ls -l "$jni"
@@ -1241,8 +1341,29 @@ jobs:
         if: ${{ inputs.strip-brand && env.VARIANT == 'soft' }}
         run: bash stealth/strip-assets.sh
 
+      - name: Neutralize build paths (anti-detection)
+        # A release binary keeps the source path of every panic site and every
+        # `file!()`/`#[track_caller]` call site as plain rodata - our log macros print
+        # them at run time, and `strip` does not remove them. rustc rewrites those
+        # prefixes at compile time; this step exports the flags once so every later
+        # cargo run in the job (including the one inside `flutter build`) gets them.
+        # `stealth/build-flags.py` also re-adds the rustflags from .cargo/config.toml,
+        # which cargo drops as soon as the env var is set.
+        shell: bash
+        run: python3 stealth/build-flags.py --print-summary --github-env
+
+      - name: Neutralise build paths inside the prebuilt archives
+        # `--remap-path-prefix` only reaches paths rustc records. The C ports were
+        # compiled by vcpkg on this runner, and their object files already carry that
+        # build's tree (`.../vcpkg/buildtrees/ffmpeg/...`), which is then linked into our
+        # binary verbatim. The helper rewrites those prefixes with the same neutral names
+        # as above and the same byte length, so the archives stay valid; run twice, it
+        # finds nothing to do. Skips quietly on a leg that has no vcpkg tree.
+        shell: bash
+        run: python3 stealth/av-archive.py --apply --dir "${VCPKG_ROOT:-/nonexistent}/installed" || true
+
       - name: Build rustdesk static lib
-        # Runner.xcodeproj links ../../target/aarch64-apple-ios/release/liblibrustdesk.a by path,
+        # Runner.xcodeproj links ../../target/aarch64-apple-ios/release/libhostcore.a by path,
         # so the .a has to sit in this same checkout when the Xcode build runs.
         run: bash ./flutter/ios_arm64.sh
 

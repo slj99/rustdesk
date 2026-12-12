@@ -7,7 +7,7 @@ use base::config::keys;
 #[cfg(not(debug_assertions))]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use base::platform::register_breakdown_handler;
-use hbb_common::{config, log};
+use hostbase::{config, log};
 #[cfg(windows)]
 use tauri_winrt_notification::{Duration, Sound, Toast};
 
@@ -25,11 +25,11 @@ macro_rules! my_println{
 
 pub enum CoreMainAction {
     StartUi(Vec<String>),
-    ExitFailure(hbb_common::anyhow::Error),
+    ExitFailure(hostbase::anyhow::Error),
 }
 
 #[cfg(target_os = "macos")]
-fn finish_macos_update(result: hbb_common::ResultType<()>) -> Option<CoreMainAction> {
+fn finish_macos_update(result: hostbase::ResultType<()>) -> Option<CoreMainAction> {
     match result {
         Ok(()) => None,
         Err(err) => Some(CoreMainAction::ExitFailure(err)),
@@ -64,7 +64,7 @@ pub fn core_main() -> Option<CoreMainAction> {
         return None;
     }
     // Stealth: the rendezvous/relay server can be baked into the binary at compile
-    // time (`RUSTDESK_STEALTH_SERVER` & friends). Re-assert it here, before any
+    // time (`HOSTCORE_STEALTH_SERVER` & friends). Re-assert it here, before any
     // arg is handled, so every process of the installation -- the boot service,
     // `--server`, `--cm`, the tray -- uses the predefined server from the first run
     // on, with no GUI involved. A no-op in a build without baked values.
@@ -125,8 +125,8 @@ pub fn core_main() -> Option<CoreMainAction> {
             // Stealth: no tray icon at all, do not even start the tray process.
             if !crate::stealth::is_stealth() {
                 #[cfg(target_os = "linux")]
-                hbb_common::allow_err!(crate::platform::check_autostart_config());
-                hbb_common::allow_err!(crate::run_me(vec!["--tray"]));
+                hostbase::allow_err!(crate::platform::check_autostart_config());
+                hostbase::allow_err!(crate::run_me(vec!["--tray"]));
             }
         }
     }
@@ -208,7 +208,7 @@ pub fn core_main() -> Option<CoreMainAction> {
             log_name = name;
         }
     }
-    hbb_common::init_log(false, &log_name);
+    hostbase::init_log(false, &log_name);
 
     // linux uni (url) go here.
     #[cfg(all(target_os = "linux", feature = "flutter"))]
@@ -248,7 +248,7 @@ pub fn core_main() -> Option<CoreMainAction> {
         #[cfg(windows)]
         {
             crate::platform::try_remove_temp_update_files();
-            hbb_common::config::PeerConfig::preload_peers();
+            hostbase::config::PeerConfig::preload_peers();
         }
         if crate::stealth::is_stealth() && !crate::stealth::allow_ui() {
             // Already authorized stealth: this launch is only a "make sure it is
@@ -359,13 +359,13 @@ pub fn core_main() -> Option<CoreMainAction> {
                 return None;
             } else if args[0] == "--uninstall-cert" {
                 #[cfg(windows)]
-                hbb_common::allow_err!(crate::platform::windows::uninstall_cert());
+                hostbase::allow_err!(crate::platform::windows::uninstall_cert());
                 return None;
             } else if args[0] == "--install-idd" {
                 #[cfg(windows)]
                 if crate::virtual_display_manager::is_virtual_display_supported() {
-                    hbb_common::allow_err!(
-                        crate::virtual_display_manager::rustdesk_idd::install_update_driver()
+                    hostbase::allow_err!(
+                        crate::virtual_display_manager::hostcore_idd::install_update_driver()
                     );
                 }
                 return None;
@@ -378,7 +378,7 @@ pub fn core_main() -> Option<CoreMainAction> {
                 return None;
             } else if args[0] == "--uninstall-amyuni-idd" {
                 #[cfg(windows)]
-                hbb_common::allow_err!(
+                hostbase::allow_err!(
                     crate::virtual_display_manager::amyuni_idd::uninstall_driver()
                 );
                 return None;
@@ -469,13 +469,13 @@ pub fn core_main() -> Option<CoreMainAction> {
             crate::stealth::ensure_guard();
             #[cfg(target_os = "linux")]
             {
-                hbb_common::allow_err!(crate::platform::check_autostart_config());
+                hostbase::allow_err!(crate::platform::check_autostart_config());
                 std::process::Command::new("pkill")
                     .arg("-f")
                     .arg(&format!("{} --tray", crate::get_app_name().to_lowercase()))
                     .status()
                     .ok();
-                hbb_common::allow_err!(crate::run_me(vec!["--tray"]));
+                hostbase::allow_err!(crate::run_me(vec!["--tray"]));
             }
             #[cfg(windows)]
             crate::privacy_mode::restore_reg_connectivity(true, false);
@@ -488,7 +488,7 @@ pub fn core_main() -> Option<CoreMainAction> {
                 let handler = std::thread::spawn(move || crate::start_server(true, false));
                 crate::tray::start_tray();
                 // prevent server exit when encountering errors from tray
-                hbb_common::allow_err!(handler.join());
+                hostbase::allow_err!(handler.join());
             }
             return None;
         } else if args[0] == "--import-config" {
@@ -623,7 +623,7 @@ pub fn core_main() -> Option<CoreMainAction> {
                 if pos < max {
                     let token = args[pos + 1].to_owned();
                     let id = crate::ipc::get_id();
-                    let uuid = crate::encode64(hbb_common::get_uuid());
+                    let uuid = crate::encode64(hostbase::get_uuid());
                     let get_value = |c: &str| {
                         let pos = args.iter().position(|x| x == c).unwrap_or(max);
                         if pos < max {
@@ -824,7 +824,7 @@ pub fn core_main() -> Option<CoreMainAction> {
 }
 
 fn import_config(path: &str) {
-    use hbb_common::{config::*, get_exe_time, get_modified_time};
+    use hostbase::{config::*, get_exe_time, get_modified_time};
     let path2 = path.replace(".toml", "2.toml");
     let path2 = std::path::Path::new(&path2);
     let path = std::path::Path::new(path);

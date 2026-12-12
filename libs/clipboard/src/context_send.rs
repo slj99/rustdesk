@@ -1,4 +1,4 @@
-use hbb_common::{log, ResultType};
+use hostbase::{log, ResultType};
 use std::{ops::Deref, sync::Mutex};
 
 use crate::CliprdrServiceContext;

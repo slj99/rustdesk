@@ -1,6 +1,6 @@
 use super::pasteboard_context::PasteObserverInfo;
 use fsevent::{self, StreamFlags};
-use hbb_common::{bail, log, ResultType};
+use hostbase::{bail, log, ResultType};
 use std::{
     sync::{
         mpsc::{channel, Receiver, RecvTimeoutError, Sender},

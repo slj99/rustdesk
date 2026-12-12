@@ -6,8 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 import 'dart:html' as html;
 
-import 'package:flutter_hbb/consts.dart';
-import 'package:flutter_hbb/models/shortcut_model.dart';
+import 'package:hostcore_app/consts.dart';
+import 'package:hostcore_app/models/shortcut_model.dart';
 
 final _privateConstructorUsedError = UnsupportedError(
     'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models');
@@ -92,7 +92,7 @@ class CursorShape {
   });
 }
 
-class RustdeskImpl {
+class HostcoreImpl {
   // The core answers through the callback, before callMethod returns.
   Future<CursorShape?> sessionGetCursorShape(
       {required UuidValue sessionId, required String id, dynamic hint}) {
@@ -1556,7 +1556,7 @@ class RustdeskImpl {
         js.context.callMethod('setByName', ['query_onlines', jsonEncode(ids)]));
   }
 
-  // Dup to the function in hbb_common, lib.rs
+  // Dup to the function in hostbase, lib.rs
   // Maybe we need to move this function to js part.
   int versionToNumber({required String v, dynamic hint}) {
     return int.tryParse(

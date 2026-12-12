@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common.dart';
-import 'package:flutter_hbb/consts.dart';
+import 'package:hostcore_app/common.dart';
+import 'package:hostcore_app/consts.dart';
 
-import 'package:flutter_hbb/models/peer_model.dart';
+import 'package:hostcore_app/models/peer_model.dart';
 
 import '../../models/platform_model.dart';
 

@@ -1,5 +1,5 @@
 use base::platform::windows::RAIIHandle;
-use hbb_common::tokio::{
+use hostbase::tokio::{
     self,
     io::{AsyncReadExt, AsyncWriteExt},
     net::windows::named_pipe::ServerOptions,

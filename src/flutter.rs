@@ -5,11 +5,11 @@ use crate::{
 };
 use flutter_rust_bridge::StreamSink;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use hbb_common::dlopen::{
+use hostbase::dlopen::{
     symbor::{Library, Symbol},
     Error as LibError,
 };
-use hbb_common::{
+use hostbase::{
     anyhow::anyhow, bail, config::LocalConfig, get_version_number, log,
     rendezvous_proto::ConnType, ResultType,
 };
@@ -111,10 +111,10 @@ fn load_plugin_in_app_path(dll_name: &str) -> Result<Library, LibError> {
 /// the return value; update failures must therefore use a non-zero exit status.
 #[cfg(not(windows))]
 #[no_mangle]
-pub extern "C" fn rustdesk_core_main() -> bool {
+pub extern "C" fn hostcore_main() -> bool {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        use hbb_common::libc;
+        use hostbase::libc;
 
         // Native runners bypass Rust's startup, which normally ignores SIGPIPE.
         if unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) } == libc::SIG_ERR {
@@ -148,7 +148,7 @@ pub extern "C" fn handle_applicationShouldOpenUntitledFile() {
 
 #[cfg(windows)]
 #[no_mangle]
-pub extern "C" fn rustdesk_core_main_args(args_len: *mut c_int) -> *mut *mut c_char {
+pub extern "C" fn hostcore_main_args(args_len: *mut c_int) -> *mut *mut c_char {
     unsafe { std::ptr::write(args_len, 0) };
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
@@ -169,8 +169,8 @@ pub extern "C" fn rustdesk_core_main_args(args_len: *mut c_int) -> *mut *mut c_c
 
 #[cfg(windows)]
 #[no_mangle]
-pub extern "C" fn rustdesk_is_disable_installation() -> c_int {
-    hbb_common::config::is_disable_installation() as c_int
+pub extern "C" fn hostcore_is_disable_installation() -> c_int {
+    hostbase::config::is_disable_installation() as c_int
 }
 
 // https://gist.github.com/iskakaushik/1c5b8aa75c77479c33c4320913eebef6
@@ -225,7 +225,7 @@ pub unsafe extern "C" fn free_c_args(ptr: *mut *mut c_char, len: c_int) {
 
 #[cfg(windows)]
 #[no_mangle]
-pub unsafe extern "C" fn get_rustdesk_app_name(buffer: *mut u16, length: i32) -> i32 {
+pub unsafe extern "C" fn get_hostcore_app_name(buffer: *mut u16, length: i32) -> i32 {
     let name = crate::platform::wide_string(&crate::get_app_name());
     if length > name.len() as i32 {
         std::ptr::copy_nonoverlapping(name.as_ptr(), buffer, name.len());
@@ -1168,7 +1168,7 @@ impl InvokeUiSession for FlutterHandler {
             Some(Union::Data(data)) => {
                 // Decompress data if needed
                 let output_data = if data.compressed {
-                    hbb_common::compress::decompress(&data.data)
+                    hostbase::compress::decompress(&data.data)
                 } else {
                     data.data.to_vec()
                 };
@@ -1522,7 +1522,7 @@ pub mod connection_manager {
     use std::collections::HashMap;
 
     #[cfg(any(target_os = "android"))]
-    use hbb_common::log;
+    use hostbase::log;
     #[cfg(any(target_os = "android"))]
     use scrap::android::call_main_service_set_by_name;
     use serde_json::json;
@@ -1634,7 +1634,7 @@ pub mod connection_manager {
     }
 
     #[cfg(target_os = "android")]
-    use hbb_common::tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+    use hostbase::tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
     #[cfg(target_os = "android")]
     pub fn start_channel(
@@ -2387,7 +2387,7 @@ pub mod sessions {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use hbb_common::{config::OVERWRITE_LOCAL_SETTINGS, tokio::sync::mpsc};
+        use hostbase::{config::OVERWRITE_LOCAL_SETTINGS, tokio::sync::mpsc};
 
         #[test]
         fn closing_last_desktop_window_stops_same_peer_connections_before_ui_cleanup() {
@@ -2458,7 +2458,7 @@ pub mod sessions {
 }
 
 pub(super) mod async_tasks {
-    use hbb_common::{bail, tokio, ResultType};
+    use hostbase::{bail, tokio, ResultType};
     use std::{
         collections::HashMap,
         sync::{

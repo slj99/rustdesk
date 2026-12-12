@@ -14,7 +14,7 @@ param(
     [switch]$NeutralizeVersionInfo,
     [string]$ProductName = 'Remote',
     # only used with -NeutralizeVersionInfo (the CompanyName field); empty falls back to
-    # the value stealth/windows-brand.ps1 takes from RUSTDESK_STEALTH_ORG
+    # the value stealth/windows-brand.ps1 takes from HOSTCORE_STEALTH_ORG
     [string]$Org = ''
 )
 

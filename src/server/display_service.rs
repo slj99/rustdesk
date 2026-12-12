@@ -5,8 +5,8 @@ use crate::platform::linux::is_x11;
 #[cfg(windows)]
 use crate::virtual_display_manager;
 #[cfg(windows)]
-use hbb_common::get_version_number;
-use hbb_common::protobuf::MessageField;
+use hostbase::get_version_number;
+use hostbase::protobuf::MessageField;
 use scrap::Display;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -221,7 +221,7 @@ pub(super) fn run_uinput_apply<R: Send + 'static>(
                 {
                     Ok(rt) => rt,
                     Err(err) => {
-                        hbb_common::throttled_log!(
+                        hostbase::throttled_log!(
                             UINPUT_APPLY_LOG_INTERVAL,
                             error,
                             "uinput apply thread: failed to build a runtime: {err}"
@@ -236,7 +236,7 @@ pub(super) fn run_uinput_apply<R: Send + 'static>(
         match spawned {
             Ok(_) => Some(tx),
             Err(err) => {
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     UINPUT_APPLY_LOG_INTERVAL,
                     error,
                     "failed to start the uinput apply thread: {err}"
@@ -440,7 +440,7 @@ fn refresh_wayland_uinput_rect_if_changed() {
     .blocking_recv()
     .is_err()
     {
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             UINPUT_APPLY_LOG_INTERVAL,
             error,
             "Failed to check the uinput range: the uinput apply thread is gone"
@@ -743,7 +743,7 @@ pub(super) fn get_original_resolution(
 ) -> MessageField<Resolution> {
     #[cfg(windows)]
     let is_rustdesk_virtual_display =
-        crate::virtual_display_manager::rustdesk_idd::is_virtual_display(&display_name);
+        crate::virtual_display_manager::hostcore_idd::is_virtual_display(&display_name);
     #[cfg(not(windows))]
     let is_rustdesk_virtual_display = false;
     Some(if is_rustdesk_virtual_display {
@@ -1064,7 +1064,7 @@ pub fn try_get_displays_(add_amyuni_headless: bool) -> ResultType<Vec<Display>> 
 #[cfg(test)]
 mod login_msg_tests {
     use super::late_unless_done;
-    use hbb_common::tokio;
+    use hostbase::tokio;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     // The restore token case: the capture comes up without anyone selecting a screen, so the peer

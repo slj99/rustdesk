@@ -1,5 +1,5 @@
 use super::UpdateArtifact;
-use hbb_common::{
+use hostbase::{
     anyhow::{anyhow, Context},
     ResultType,
 };

@@ -9,7 +9,7 @@ use crate::{
     },
     send_data, ClipboardFile, CliprdrError, CliprdrServiceContext, ProgressPercent,
 };
-use hbb_common::{allow_err, bail, log, ResultType};
+use hostbase::{allow_err, bail, log, ResultType};
 use objc2::{msg_send_id, rc::autoreleasepool, rc::Id, runtime::ProtocolObject, ClassType};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
 use objc2_foundation::{NSArray, NSString};
@@ -28,7 +28,7 @@ lazy_static::lazy_static! {
     static ref PASTE_OBSERVER_INFO: Arc<Mutex<Option<PasteObserverInfo>>> = Default::default();
 }
 
-pub const TEMP_FILE_PREFIX: &str = ".rustdesk_";
+pub const TEMP_FILE_PREFIX: &str = ".hostcore_";
 
 #[derive(Default, Debug, Clone, PartialEq)]
 pub(super) struct PasteObserverInfo {

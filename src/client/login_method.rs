@@ -32,7 +32,7 @@ impl LoginConfigHandler {
 mod tests {
     use crate::{client, flutter::FlutterHandler, ui_session_interface::Session};
     use base::message_proto::{Hash, Message, PeerInfo};
-    use hbb_common::{
+    use hostbase::{
         config::PeerConfig, protobuf::Message as _, rendezvous_proto::ConnType, tcp::FramedStream,
         tokio, Stream,
     };
@@ -59,7 +59,7 @@ mod tests {
 
     #[test]
     fn session_creation_initializes_login_method() {
-        let remote_id = hbb_common::config::LocalConfig::get_remote_id();
+        let remote_id = hostbase::config::LocalConfig::get_remote_id();
         for method in ["", "request-approval"] {
             let session_id = uuid::Uuid::new_v4();
             let result = crate::flutter_ffi::session_add_sync(
@@ -94,7 +94,7 @@ mod tests {
             });
             crate::flutter::sessions::remove_session_by_session_id(&monitor_session_id);
             let session = crate::flutter::sessions::remove_session_by_session_id(&session_id);
-            hbb_common::config::LocalConfig::set_remote_id(&remote_id);
+            hostbase::config::LocalConfig::set_remote_id(&remote_id);
             assert!(result.0.is_empty(), "{}", result.0);
             assert!(monitor_result.0.is_empty(), "{}", monitor_result.0);
             assert_eq!(methods, [Some(method.to_owned()), Some(method.to_owned())]);

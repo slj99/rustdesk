@@ -3,7 +3,7 @@ use super::{
     win_linux::{create_font_face, draw_text},
     Cursor, CustomEvent,
 };
-use hbb_common::{anyhow::anyhow, log, ResultType};
+use hostbase::{anyhow::anyhow, log, ResultType};
 use softbuffer::{Context, Surface};
 use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Instant};
 use tao::{
@@ -26,7 +26,7 @@ pub(super) fn create_event_loop() -> ResultType<()> {
 
     let event_loop = EventLoopBuilder::<(String, CustomEvent)>::with_user_event().build();
     let mut window_builder = WindowBuilder::new()
-        .with_title("RustDesk whiteboard")
+        .with_title(format!("{} whiteboard", crate::get_app_name()))
         .with_transparent(true)
         .with_always_on_top(true)
         .with_skip_taskbar(true)

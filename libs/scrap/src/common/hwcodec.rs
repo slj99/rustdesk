@@ -4,7 +4,7 @@ use crate::{
     CodecFormat, EncodeInput, ImageFormat, ImageRgb, Pixfmt, HW_STRIDE_ALIGN,
 };
 use base::message_proto::{EncodedVideoFrame, EncodedVideoFrames, VideoFrame};
-use hbb_common::{
+use hostbase::{
     anyhow::{anyhow, bail, Context},
     bytes::Bytes,
     log,
@@ -526,7 +526,7 @@ impl HwCodecConfig {
         log::info!("set hwcodec config");
         log::debug!("{config:?}");
         #[cfg(any(windows, target_os = "macos"))]
-        hbb_common::config::common_store(
+        hostbase::config::common_store(
             &HwCodecConfig2 {
                 config: serde_json::to_string_pretty(&config).unwrap_or_default(),
             },
@@ -609,7 +609,7 @@ impl HwCodecConfig {
                 Some(c) => c,
                 None => {
                     log::info!("try load cached hwcodec config");
-                    let c = hbb_common::config::common_load::<HwCodecConfig2>("_hwcodec");
+                    let c = hostbase::config::common_load::<HwCodecConfig2>("_hwcodec");
                     let c: HwCodecConfig = serde_json::from_str(&c.config).unwrap_or_default();
                     let new_signature = hwcodec::common::get_gpu_signature();
                     if c.signature == new_signature {
@@ -722,7 +722,7 @@ pub fn start_check_process() {
     if !enable_hwcodec_option() || HwCodecConfig::already_set() {
         return;
     }
-    use hbb_common::allow_err;
+    use hostbase::allow_err;
     use std::sync::Once;
     let f = || {
         if let Ok(exe) = std::env::current_exe() {

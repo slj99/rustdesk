@@ -8,7 +8,7 @@ headless: no window, no tray icon, no taskbar entry, no logo.
 
 -Password  permanent password the controller must type (required)
 -App       identity of this build: the install directory (%ProgramFiles%\<App>) and the
-           Windows service name both come from RUSTDESK_STEALTH_APP_NAME (stealth/README.md
+           Windows service name both come from HOSTCORE_STEALTH_APP_NAME (stealth/README.md
            2.1). `-ProductName` is the old spelling of this parameter and still works.
 -Id        fixed remote id (optional, otherwise the id is generated)
 -Server    self-hosted rendezvous/relay host (optional)
@@ -40,11 +40,11 @@ if (-not $elevated) {
 }
 
 # The installed copy, wherever this build put it: the directory is named after the
-# build, the file inside it is not necessarily (a flutter build ships `rustdesk.exe`
+# build, the file inside it is not necessarily (a flutter build ships `hostcore.exe`
 # whatever the identity says, see stealth/README.md §7).
 function Find-InstalledExe {
     param([string]$Dir)
-    foreach ($name in @("$App.exe", 'rustdesk.exe')) {
+    foreach ($name in @("$App.exe", 'hostcore.exe')) {
         $p = Join-Path $Dir $name
         if (Test-Path $p) { return $p }
     }

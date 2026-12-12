@@ -1,6 +1,6 @@
 use super::{PrivacyMode, PrivacyModeState, INVALID_PRIVACY_MODE_CONN_ID, NO_PHYSICAL_DISPLAYS};
 use crate::{platform::windows::reg_display_settings, virtual_display_manager};
-use hbb_common::{
+use hostbase::{
     allow_err, bail, config::Config, log, tokio::sync::mpsc::UnboundedSender, ResultType,
 };
 use std::{
@@ -92,7 +92,7 @@ pub fn check_privacy_mode() {
         Ok(privacy_mode) => privacy_mode,
         Err(std::sync::TryLockError::WouldBlock) => return,
         Err(error) => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 STATE_CHECK_LOG_INTERVAL,
                 error,
                 "Cannot check privacy mode: {}",
@@ -121,7 +121,7 @@ pub fn check_privacy_mode() {
             conn_id,
         )
     };
-    hbb_common::throttled_log!(
+    hostbase::throttled_log!(
         STATE_CHECK_LOG_INTERVAL,
         error,
         "Privacy mode is no longer active: {}; conn_id: {}; cleanup: {:?}; notification: {:?}",
@@ -734,7 +734,7 @@ pub fn restore_reg_connectivity(plug_out_monitors: bool, force: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hbb_common::tokio::sync::mpsc::{error::TryRecvError, unbounded_channel};
+    use hostbase::tokio::sync::mpsc::{error::TryRecvError, unbounded_channel};
 
     #[test]
     fn display_name_ends_at_the_first_nul() {

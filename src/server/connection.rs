@@ -26,8 +26,8 @@ use crate::{
 use crate::{common::DEVICE_NAME, flutter::connection_manager::start_channel};
 use cidr_utils::cidr::IpCidr;
 #[cfg(target_os = "android")]
-use hbb_common::protobuf::EnumOrUnknown;
-use hbb_common::{
+use hostbase::protobuf::EnumOrUnknown;
+use hostbase::{
     config::{
         self, decode_permanent_password_h1_from_storage, decode_preset_password_h1_from_storage,
         local_permanent_password_storage_is_usable_for_auth,
@@ -116,7 +116,7 @@ pub struct UnauthorizedID {
 
 struct UnauthorizedShared {
     evicted: AtomicBool,
-    notify: hbb_common::tokio::sync::Notify,
+    notify: hostbase::tokio::sync::Notify,
 }
 
 /// Admit a connection from `ip` among the unauthorized ones. `None` when that address already
@@ -139,7 +139,7 @@ pub fn admit_unauthorized(id: i32, ip: IpAddr) -> Option<UnauthorizedID> {
     }
     let shared = Arc::new(UnauthorizedShared {
         evicted: AtomicBool::new(false),
-        notify: hbb_common::tokio::sync::Notify::new(),
+        notify: hostbase::tokio::sync::Notify::new(),
     });
     conns.push((id, ip, shared.clone()));
     Some(UnauthorizedID { id, shared })
@@ -414,7 +414,7 @@ pub struct Connection<'a> {
     #[cfg(windows)]
     privacy_preparation: Option<(
         String,
-        hbb_common::tokio::sync::oneshot::Receiver<ResultType<Option<u32>>>,
+        hostbase::tokio::sync::oneshot::Receiver<ResultType<Option<u32>>>,
     )>,
     control_permissions: Option<ControlPermissions>,
     last_test_delay: Option<Instant>,
@@ -634,8 +634,8 @@ impl Connection<'_> {
             server,
             hash,
             read_jobs: Vec::new(),
-            timer: crate::rustdesk_interval(time::interval(SEC30)),
-            file_timer: crate::rustdesk_interval(time::interval(SEC30)),
+            timer: crate::hostcore_interval(time::interval(SEC30)),
+            file_timer: crate::hostcore_interval(time::interval(SEC30)),
             file_transfer: None,
             view_camera: false,
             terminal: false,
@@ -720,7 +720,7 @@ impl Connection<'_> {
             conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
             conn_audit_two_factor: ConnAuditTwoFactor::None,
         };
-        let addr = hbb_common::try_into_v4(addr);
+        let addr = hostbase::try_into_v4(addr);
         if !conn.on_open(addr).await {
             conn.closed = true;
             // sleep to ensure msg got received.
@@ -758,7 +758,7 @@ impl Connection<'_> {
             conn.send_permission(Permission::PrivacyMode, false).await;
         }
         let mut test_delay_timer =
-            crate::rustdesk_interval(time::interval_at(Instant::now(), TEST_DELAY_TIMEOUT));
+            crate::hostcore_interval(time::interval_at(Instant::now(), TEST_DELAY_TIMEOUT));
         let mut last_recv_time = Instant::now();
         let started = Instant::now();
 
@@ -768,7 +768,7 @@ impl Connection<'_> {
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         std::thread::spawn(move || Self::handle_input(_rx_input, tx_cloned));
-        let mut second_timer = crate::rustdesk_interval(time::interval(Duration::from_secs(1)));
+        let mut second_timer = crate::hostcore_interval(time::interval(Duration::from_secs(1)));
 
         #[cfg(feature = "unix-file-copy-paste")]
         let rx_clip_holder;
@@ -1136,7 +1136,7 @@ impl Connection<'_> {
                             }
                         }
                     } else {
-                        conn.file_timer = crate::rustdesk_interval(time::interval_at(Instant::now() + SEC30, SEC30));
+                        conn.file_timer = crate::hostcore_interval(time::interval_at(Instant::now() + SEC30, SEC30));
                     }
                 }
                 Ok(conns) = hbbs_rx.recv() => {
@@ -1658,7 +1658,7 @@ impl Connection<'_> {
         let url = self.server_audit_conn.clone();
         let mut v = v;
         v["id"] = json!(Config::get_id());
-        v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
+        v["uuid"] = json!(crate::encode64(hostbase::get_uuid()));
         v["conn_id"] = json!(self.inner.id);
         v["session_id"] = json!(self.lr.session_id);
         // Unique per record; the api server dedups retried posts by it.
@@ -1705,7 +1705,7 @@ impl Connection<'_> {
         info["files"] = json!(files);
         let v = json!({
             "id":json!(Config::get_id()),
-            "uuid":json!(crate::encode64(hbb_common::get_uuid())),
+            "uuid":json!(crate::encode64(hostbase::get_uuid())),
             "peer_id":json!(self.lr.my_id),
             "conn_id":json!(self.inner.id()),
             "type": r#type as i8,
@@ -1730,7 +1730,7 @@ impl Connection<'_> {
         }
         let mut v = Value::default();
         v["id"] = json!(Config::get_id());
-        v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
+        v["uuid"] = json!(crate::encode64(hostbase::get_uuid()));
         v["typ"] = json!(typ as i8);
         v["info"] = serde_json::Value::String(info.to_string());
         v["conn_id"] = json!(self.inner.id());
@@ -2053,7 +2053,7 @@ impl Connection<'_> {
         #[cfg(not(target_os = "android"))]
         {
             pi.hostname = crate::whoami_hostname();
-            pi.platform = hbb_common::whoami::platform().to_string();
+            pi.platform = hostbase::whoami::platform().to_string();
         }
         #[cfg(target_os = "android")]
         {
@@ -2099,13 +2099,13 @@ impl Connection<'_> {
         #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
         {
             let is_both_windows = cfg!(target_os = "windows")
-                && self.lr.my_platform == hbb_common::whoami::Platform::Windows.to_string();
+                && self.lr.my_platform == hostbase::whoami::Platform::Windows.to_string();
             #[cfg(feature = "unix-file-copy-paste")]
             let is_unix_and_peer_supported = crate::is_support_file_copy_paste(&self.lr.version);
             #[cfg(not(feature = "unix-file-copy-paste"))]
             let is_unix_and_peer_supported = false;
             let is_both_macos = cfg!(target_os = "macos")
-                && self.lr.my_platform == hbb_common::whoami::Platform::MacOS.to_string();
+                && self.lr.my_platform == hostbase::whoami::Platform::MacOS.to_string();
             let is_peer_support_paste_if_macos =
                 crate::is_support_file_paste_if_macos(&self.lr.version);
             let has_file_clipboard = is_both_windows
@@ -2635,7 +2635,7 @@ impl Connection<'_> {
         let at_logon_screen = tokio::task::spawn_blocking(crate::platform::is_logon_screen)
             .await
             .unwrap_or_else(|e| {
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     Duration::from_secs(60),
                     error,
                     "Failed to check the logon screen: {}",
@@ -2644,7 +2644,7 @@ impl Connection<'_> {
                 false
             });
         if !at_logon_screen {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 Duration::from_secs(60),
                 info,
                 "Auto login dropped, not at the logon or lock screen"
@@ -2858,7 +2858,7 @@ impl Connection<'_> {
         enable_prefix_option: &str,
         control_permissions: &Option<ControlPermissions>,
     ) -> bool {
-        use hbb_common::rendezvous_proto::control_permissions::Permission;
+        use hostbase::rendezvous_proto::control_permissions::Permission;
         if let Some(control_permissions) = control_permissions {
             let permission = match enable_prefix_option {
                 keys::OPTION_ENABLE_KEYBOARD => Some(Permission::keyboard),
@@ -3199,8 +3199,8 @@ impl Connection<'_> {
                     }
                 }
                 self.try_start_cm(lr.my_id, lr.my_name, false);
-                if hbb_common::get_version_number(&lr.version)
-                    >= hbb_common::get_version_number("1.2.0")
+                if hostbase::get_version_number(&lr.version)
+                    >= hostbase::get_version_number("1.2.0")
                 {
                     self.send_login_error(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS)
                         .await;
@@ -3565,7 +3565,7 @@ impl Connection<'_> {
                         #[cfg(target_os = "ios")]
                         {
                             let content = if cb.compress {
-                                hbb_common::compress::decompress(&cb.content)
+                                hostbase::compress::decompress(&cb.content)
                             } else {
                                 cb.content.into()
                             };
@@ -4338,7 +4338,7 @@ impl Connection<'_> {
             crate::platform::get_logon_user_token(username, password).map(|token| {
                 let is_token_admin = crate::platform::is_user_token_admin(token);
                 unsafe {
-                    hbb_common::allow_err!(CloseHandle(HANDLE(token as _)));
+                    hostbase::allow_err!(CloseHandle(HANDLE(token as _)));
                 };
                 is_token_admin
             });
@@ -4490,7 +4490,7 @@ impl Connection<'_> {
                 "Terminal session-user authorization"
             };
             #[cfg(target_os = "linux")]
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 linux_terminal::LOG_INTERVAL,
                 warn,
                 "{auth_context} failed: ip={} conn_id={} scope={failure_scope:?} msg='{msg}'",
@@ -4548,7 +4548,7 @@ impl Connection<'_> {
 
     // Try to parse connection IP as IPv6 address, returning /64, /56, and /48 prefixes.
     // Parsing an IPv4 address just returns None.
-    // note: we specifically don't use hbb_common::is_ipv6_str to avoid divergence issues
+    // note: we specifically don't use hostbase::is_ipv6_str to avoid divergence issues
     // between its regex and the system std::net::Ipv6Addr implementation.
     fn get_ipv6_prefixes(&self) -> Option<(String, String, String)> {
         fn mask_u128(addr: u128, prefix: u8) -> u128 {
@@ -5007,7 +5007,7 @@ impl Connection<'_> {
                     let name = display.name();
                     #[cfg(windows)]
                     if let Some(_ok) =
-                        virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(
+                        virtual_display_manager::hostcore_idd::change_resolution_if_is_virtual_display(
                             &name,
                             r.width as _,
                             r.height as _,
@@ -5244,8 +5244,8 @@ impl Connection<'_> {
             }
         }
         // For compatibility with old versions ( < 1.2.4 ).
-        if hbb_common::get_version_number(&self.lr.version)
-            < hbb_common::get_version_number("1.2.4")
+        if hostbase::get_version_number(&self.lr.version)
+            < hostbase::get_version_number("1.2.4")
         {
             if let Ok(q) = o.privacy_mode.enum_value() {
                 if self.keyboard {
@@ -5344,7 +5344,7 @@ impl Connection<'_> {
         &mut self,
         impl_key: &str,
     ) -> ResultType<std::task::Poll<Option<u32>>> {
-        use hbb_common::tokio::sync::oneshot::error::TryRecvError;
+        use hostbase::tokio::sync::oneshot::error::TryRecvError;
         use std::task::Poll;
         if matches!(&self.privacy_preparation, Some((key, _)) if key != impl_key) {
             self.privacy_preparation = None;
@@ -5385,7 +5385,7 @@ impl Connection<'_> {
             Ok(std::task::Poll::Ready(display)) => display,
             Err(error) => {
                 const LOG_INTERVAL: Duration = Duration::from_secs(1);
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     LOG_INTERVAL,
                     error,
                     "Failed to prepare privacy mode: {}",
@@ -5520,7 +5520,7 @@ impl Connection<'_> {
     }
 
     fn turn_off_privacy_result_to_msg(
-        turn_off_res: Option<hbb_common::ResultType<()>>,
+        turn_off_res: Option<hostbase::ResultType<()>>,
         impl_key: String,
     ) -> Message {
         match turn_off_res {
@@ -5770,7 +5770,7 @@ impl Connection<'_> {
         job.is_remote = true;
         job.conn_id = self.inner.id();
         self.read_jobs.push(job);
-        self.file_timer = crate::rustdesk_interval(time::interval(MILLI1));
+        self.file_timer = crate::hostcore_interval(time::interval(MILLI1));
         let audit_path = if job_type == fs::JobType::Printer {
             "Remote print".to_owned()
         } else {
@@ -5875,7 +5875,7 @@ impl Connection<'_> {
             if is_document {
                 tokio::task::spawn_blocking(read)
                     .await
-                    .map_err(hbb_common::anyhow::Error::from)
+                    .map_err(hostbase::anyhow::Error::from)
                     .and_then(|result| result)
             } else {
                 read()
@@ -6426,7 +6426,7 @@ impl Connection<'_> {
             || !Self::is_bool_option_not_set(option.terminal_persistent)
     }
 
-    fn is_bool_option_not_set(option: hbb_common::protobuf::EnumOrUnknown<BoolOption>) -> bool {
+    fn is_bool_option_not_set(option: hostbase::protobuf::EnumOrUnknown<BoolOption>) -> bool {
         option.enum_value() == Ok(BoolOption::NotSet)
     }
 
@@ -6516,7 +6516,7 @@ impl Connection<'_> {
     #[cfg(all(target_os = "windows", feature = "flutter"))]
     async fn send_printer_request(&mut self, data: Vec<u8>) {
         // This path is only used to identify the printer job.
-        let path = format!("RustDesk://FsJob//Printer/{}", get_time());
+        let path = format!("hostcore://FsJob//Printer/{}", get_time());
 
         let msg = fs::new_send(0, fs::JobType::Printer, path.clone(), 1, false);
         self.send(msg).await;
@@ -6656,7 +6656,7 @@ async fn start_ipc(
     mut rx_to_cm: mpsc::UnboundedReceiver<ipc::Data>,
     tx_from_cm: mpsc::UnboundedSender<ipc::Data>,
 ) -> ResultType<()> {
-    use hbb_common::anyhow::anyhow;
+    use hostbase::anyhow::anyhow;
 
     loop {
         if !crate::platform::is_prelogin() {
@@ -7022,7 +7022,7 @@ impl Drop for Connection<'_> {
         if let Some(TerminalUserToken::CurrentLogonUser(token)) = self.terminal_user_token.take() {
             if token.as_raw() != 0 {
                 unsafe {
-                    hbb_common::allow_err!(CloseHandle(HANDLE(token.as_raw() as _)));
+                    hostbase::allow_err!(CloseHandle(HANDLE(token.as_raw() as _)));
                 };
             }
         }
@@ -7098,7 +7098,7 @@ impl Retina {
 /// Get control permission state from CONTROL_PERMISSIONS_ARRAY.
 /// Returns: Some(false) if any disable, Some(true) if any enable (and no disable), None if not set.
 pub fn get_control_permission_state(
-    permission: hbb_common::rendezvous_proto::control_permissions::Permission,
+    permission: hostbase::rendezvous_proto::control_permissions::Permission,
     disable_if_has_disabled: bool,
 ) -> Option<bool> {
     let control_permissions = CONTROL_PERMISSIONS_ARRAY.lock().unwrap();
@@ -7187,7 +7187,7 @@ mod raii {
         ) -> Self {
             let printer = conn_type == crate::server::AuthConnType::Remote
                 && crate::is_support_remote_print(&lr.version)
-                && lr.my_platform == hbb_common::whoami::Platform::Windows.to_string();
+                && lr.my_platform == hostbase::whoami::Platform::Windows.to_string();
             AUTHED_CONNS.lock().unwrap().push(AuthedConn {
                 conn_id,
                 conn_type,
@@ -7497,7 +7497,7 @@ mod test {
 
     #[tokio::test]
     async fn tcp_upload_receives_manual_disconnect_reason() {
-        use hbb_common::{bytes::Bytes, futures::stream};
+        use hostbase::{bytes::Bytes, futures::stream};
 
         let reason = "Closed manually by the peer";
         let block = fs::new_block(FileTransferBlock {
@@ -7548,7 +7548,7 @@ mod test {
 
     #[tokio::test]
     async fn webrtc_controller_receives_manual_disconnect_reason() {
-        use hbb_common::webrtc::WebRTCStream;
+        use hostbase::webrtc::WebRTCStream;
 
         let (mut controller, mut controlled) = timeout(30_000, async {
             let offerer = WebRTCStream::new("", false, 20000).await.unwrap();
@@ -7641,15 +7641,15 @@ mod test {
     /// A loopback TCP connection as create_tcp_connection sees it, and the controller's end,
     /// which never speaks: the connection stalls in the identity handshake.
     async fn stalled_incoming() -> (Stream, Stream, SocketAddr) {
-        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
+        let listener = hostbase::tcp::new_listener("127.0.0.1:0", false)
             .await
             .unwrap();
         let host = listener.local_addr().unwrap().to_string();
-        let controller = hbb_common::socket_client::connect_tcp_local(host, None, 3000)
+        let controller = hostbase::socket_client::connect_tcp_local(host, None, 3000)
             .await
             .unwrap();
         let (accepted, addr) = listener.accept().await.unwrap();
-        let served = Stream::Tcp(hbb_common::tcp::FramedStream::from(accepted, addr));
+        let served = Stream::Tcp(hostbase::tcp::FramedStream::from(accepted, addr));
         (served, controller, addr)
     }
 
@@ -7677,7 +7677,7 @@ mod test {
             if unauthorized_count() == MAX_UNAUTHORIZED_CONNS {
                 break;
             }
-            hbb_common::sleep(0.02).await;
+            hostbase::sleep(0.02).await;
         }
         assert_eq!(unauthorized_count(), MAX_UNAUTHORIZED_CONNS);
         assert!(handshakes.iter().all(|h| !h.is_finished()));
@@ -7693,7 +7693,7 @@ mod test {
         )
         .await;
         assert!(refused.is_err());
-        let ended = hbb_common::timeout(2000, handshakes.remove(0)).await;
+        let ended = hostbase::timeout(2000, handshakes.remove(0)).await;
         assert!(
             matches!(ended, Ok(Ok(Err(_)))),
             "the oldest handshake ends on eviction"
@@ -7707,7 +7707,7 @@ mod test {
         drop(controllers);
         for h in handshakes {
             assert!(
-                matches!(hbb_common::timeout(3000, h).await, Ok(Ok(Err(_)))),
+                matches!(hostbase::timeout(3000, h).await, Ok(Ok(Err(_)))),
                 "a stalled handshake ends when its controller goes"
             );
         }
@@ -7719,10 +7719,10 @@ mod test {
     // the payload is neither waited for nor read - and releases the place the connection held.
     #[tokio::test]
     async fn test_unauthorized_frame_is_refused_on_its_header() {
-        use hbb_common::tokio::io::AsyncWriteExt;
+        use hostbase::tokio::io::AsyncWriteExt;
         let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let server = crate::server::new_for_test();
-        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
+        let listener = hostbase::tcp::new_listener("127.0.0.1:0", false)
             .await
             .unwrap();
         let (controller, accepted) = tokio::join!(
@@ -7730,7 +7730,7 @@ mod test {
             listener.accept()
         );
         let (mut controller, (accepted, addr)) = (controller.unwrap(), accepted.unwrap());
-        let served = Stream::Tcp(hbb_common::tcp::FramedStream::from(accepted, addr));
+        let served = Stream::Tcp(hostbase::tcp::FramedStream::from(accepted, addr));
         let handshake = tokio::spawn(async move {
             crate::server::create_tcp_connection(server, served, addr, true, Default::default())
                 .await
@@ -7740,7 +7740,7 @@ mod test {
             .write_all(&(((n << 2) | 0x3) as u32).to_le_bytes())
             .await
             .unwrap();
-        match hbb_common::timeout(2000, handshake).await {
+        match hostbase::timeout(2000, handshake).await {
             Ok(Ok(Err(e))) => assert!(e.to_string().contains("Too big packet"), "{}", e),
             Ok(Ok(Ok(_))) => panic!("a frame over the cap was accepted"),
             Ok(Err(e)) => panic!("the handshake task panicked: {}", e),
@@ -8010,14 +8010,14 @@ mod test {
                     (
                         option_msg(|o| {
                             o.supported_decoding =
-                                hbb_common::protobuf::MessageField::some(Default::default())
+                                hostbase::protobuf::MessageField::some(Default::default())
                         }),
                         None,
                     ),
                     (
                         option_msg(|o| {
                             o.supported_decoding =
-                                hbb_common::protobuf::MessageField::some(Default::default());
+                                hostbase::protobuf::MessageField::some(Default::default());
                             o.disable_audio = BoolOption::Yes.into();
                         }),
                         Some("misc.option"),
@@ -8075,14 +8075,14 @@ mod test {
                     (
                         option_msg(|o| {
                             o.supported_decoding =
-                                hbb_common::protobuf::MessageField::some(Default::default())
+                                hostbase::protobuf::MessageField::some(Default::default())
                         }),
                         None,
                     ),
                     (
                         option_msg(|o| {
                             o.supported_decoding =
-                                hbb_common::protobuf::MessageField::some(Default::default());
+                                hostbase::protobuf::MessageField::some(Default::default());
                             o.disable_audio = BoolOption::Yes.into();
                         }),
                         Some("misc.option"),
@@ -8187,7 +8187,7 @@ mod test {
                     (
                         option_msg(|o| {
                             o.supported_decoding =
-                                hbb_common::protobuf::MessageField::some(Default::default())
+                                hostbase::protobuf::MessageField::some(Default::default())
                         }),
                         None,
                     ),

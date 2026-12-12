@@ -1,4 +1,4 @@
-use hbb_common::{
+use hostbase::{
     anyhow::anyhow,
     bail,
     config::Config,
@@ -15,7 +15,14 @@ lazy_static::lazy_static! {
     static ref CURRENT_2FA: Mutex<Option<(TOTPInfo, TOTP)>> = Mutex::new(None);
 }
 
-const ISSUER: &str = "RustDesk";
+/// The label an authenticator app shows next to the code. It is this build's own
+/// application name, not a written-out product name: a renamed build labels its
+/// codes with the name the user sees, and the artifact carries no extra copy of a
+/// product string.
+fn issuer() -> String {
+    crate::get_app_name()
+}
+
 const TAG_LOGIN: &str = "Connection";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -34,7 +41,7 @@ impl TOTPInfo {
             1,
             30,
             self.secret.clone(),
-            Some(format!("{} {}", ISSUER, TAG_LOGIN)),
+            Some(format!("{} {}", issuer(), TAG_LOGIN)),
             self.name.clone(),
         )?;
         Ok(totp)
@@ -95,7 +102,7 @@ pub fn verify2fa(code: String) -> bool {
             if res {
                 if let Ok(v) = info.into_string() {
                     if let Err(error) = crate::ui_interface::set_auth_option("2fa".to_owned(), v) {
-                        hbb_common::log::error!("2FA configuration update rejected: {error}");
+                        hostbase::log::error!("2FA configuration update rejected: {error}");
                         return false;
                     }
                     return res;
@@ -193,7 +200,7 @@ pub fn get_chatid_telegram(bot_token: &str) -> ResultType<Option<String>> {
     let url = format!("https://api.telegram.org/bot{}/getUpdates", bot_token);
     // because caller is in tokio runtime, so we must run the request in a new thread.
     let handle = std::thread::spawn(move || -> ResultType<String> {
-        hbb_common::tokio::runtime::Builder::new_current_thread()
+        hostbase::tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
             .block_on(post_telegram(url, String::new()))
@@ -238,7 +245,7 @@ pub fn get_chatid_telegram(bot_token: &str) -> ResultType<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::{post_telegram, TelegramBot};
-    use hbb_common::tokio::{self, net::TcpListener};
+    use hostbase::tokio::{self, net::TcpListener};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,

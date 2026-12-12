@@ -3,7 +3,7 @@ use crate::{
     ipc::{self, Data},
     CHILD_PROCESS,
 };
-use hbb_common::{
+use hostbase::{
     allow_err,
     anyhow::anyhow,
     bail, log, sleep,

@@ -1,7 +1,7 @@
 use crate::AlarmAuditType;
-use hbb_common::get_time;
+use hostbase::get_time;
 #[cfg(target_os = "windows")]
-use hbb_common::tokio::sync::{Mutex as TokioMutex, OwnedMutexGuard};
+use hostbase::tokio::sync::{Mutex as TokioMutex, OwnedMutexGuard};
 use std::sync::Mutex;
 #[cfg(target_os = "windows")]
 use std::sync::Arc;

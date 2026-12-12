@@ -1,5 +1,5 @@
 use futures::{SinkExt, StreamExt};
-use hbb_common::{
+use hostbase::{
     config::{keys, Socks5Server, APP_NAME, OVERWRITE_SETTINGS},
     socket_client,
     tcp::DynTcpStream,
@@ -279,7 +279,7 @@ async fn tcp_proxy_round_trip() {
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await
             .unwrap();
-        let mut stream = hbb_common::tcp::FramedStream::from(stream, addr);
+        let mut stream = hostbase::tcp::FramedStream::from(stream, addr);
         let message = stream.next().await.unwrap().unwrap();
         assert_eq!(message.as_ref(), PAYLOAD);
         stream.send_bytes(message.freeze()).await.unwrap();

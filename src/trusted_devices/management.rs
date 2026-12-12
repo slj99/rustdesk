@@ -1,5 +1,5 @@
 use super::{config, load_grants, policy, storage, DeviceInfo, TOKEN_BYTES};
-use hbb_common::{bail, get_time, ResultType};
+use hostbase::{bail, get_time, ResultType};
 use serde_derive::Serialize;
 use std::collections::HashSet;
 

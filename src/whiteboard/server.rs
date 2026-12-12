@@ -1,10 +1,10 @@
 use super::CustomEvent;
 use crate::ipc::{new_listener, Connection, Data};
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-use hbb_common::tokio::sync::mpsc::unbounded_channel;
+use hostbase::tokio::sync::mpsc::unbounded_channel;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-use hbb_common::ResultType;
-use hbb_common::{
+use hostbase::ResultType;
+use hostbase::{
     allow_err, log,
     tokio::{self, sync::mpsc::UnboundedReceiver},
 };

@@ -1,12 +1,11 @@
-use hbb_common::{
+use hostbase::{
     anyhow::{anyhow, Context},
     bail, log, ResultType,
 };
 use std::{io::Read, path::Path};
 
 const UPDATE_SIDECAR_MAX_BYTES: u64 = 1024 * 1024;
-const PUBLIC_MACOS_BUNDLE_ID: &str = "com.carriez.rustdesk";
-const MACOS_UPDATE_USAGE: &str = "Usage: --update [update.dmg --metadata rustdesk-update.json --signature rustdesk-update.json.sig]";
+const MACOS_UPDATE_USAGE: &str = "Usage: --update [update.dmg --metadata hostcore-update.json --signature hostcore-update.json.sig]";
 const LEGACY_UPDATE_WARNING: &str =
     "legacy offline update: signed metadata not found; release hash was not verified";
 
@@ -43,6 +42,20 @@ fn parse_macos_update_args(args: &[String]) -> ResultType<MacosUpdateArguments<'
     }
 }
 
+/// The bundle id the *public* (upstream) client is installed under, or `None` when
+/// this build declares no upstream identity (`HOSTCORE_STEALTH_UPSTREAM_ORG=none`).
+///
+/// Writing it as a `const` string kept upstream's bundle id in every artifact, even in
+/// a build that can never match it. It is assembled from the two baked upstream fields
+/// instead, so a renamed build neither carries that id nor compares against it.
+fn public_macos_bundle_id() -> Option<String> {
+    let org = crate::stealth::UPSTREAM_ORG;
+    if org.is_empty() {
+        return None;
+    }
+    Some(format!("{}.{}", org, crate::stealth::UPSTREAM_APP_NAME.to_lowercase()))
+}
+
 fn expected_update_package_id(
     is_custom_client: bool,
     bundle_id: Option<String>,
@@ -50,7 +63,7 @@ fn expected_update_package_id(
     let bundle_id = bundle_id
         .filter(|value| !value.is_empty())
         .ok_or_else(|| anyhow!("client bundle identifier is missing"))?;
-    if !is_custom_client && bundle_id == PUBLIC_MACOS_BUNDLE_ID {
+    if !is_custom_client && public_macos_bundle_id().as_deref() == Some(bundle_id.as_str()) {
         return Ok(crate::update_metadata::PUBLIC_UPDATE_PACKAGE_ID.to_owned());
     }
     Ok(bundle_id)
@@ -168,16 +181,16 @@ mod tests {
         assert_eq!(
             MacosUpdateArguments::VerifiedDmg {
                 dmg_path: "update.dmg",
-                metadata_path: "rustdesk-update.json",
-                signature_path: "rustdesk-update.json.sig",
+                metadata_path: "hostcore-update.json",
+                signature_path: "hostcore-update.json.sig",
             },
             parse_macos_update_args(&args(&[
                 "--update",
                 "update.dmg",
                 "--metadata",
-                "rustdesk-update.json",
+                "hostcore-update.json",
                 "--signature",
-                "rustdesk-update.json.sig",
+                "hostcore-update.json.sig",
             ]))
             .unwrap()
         );
@@ -190,8 +203,8 @@ mod tests {
             expected_update_package_id(false, Some("com.carriez.rustdesk".to_owned())).unwrap()
         );
         assert_eq!(
-            "com.example.rustdesk-custom",
-            expected_update_package_id(true, Some("com.example.rustdesk-custom".to_owned()))
+            "com.example.hostcore-custom",
+            expected_update_package_id(true, Some("com.example.hostcore-custom".to_owned()))
                 .unwrap()
         );
         assert_eq!(

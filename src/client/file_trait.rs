@@ -1,4 +1,4 @@
-use hbb_common::log;
+use hostbase::log;
 use base::{fs, message_proto::*};
 
 use super::{Data, Interface};

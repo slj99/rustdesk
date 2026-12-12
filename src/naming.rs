@@ -1,5 +1,5 @@
 mod custom_server;
-use hbb_common::{ResultType, base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _}};
+use hostbase::{ResultType, base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _}};
 use custom_server::*;
 
 fn gen_name(lic: &CustomServer) -> ResultType<String> {
@@ -18,7 +18,7 @@ fn main() {
             api,
             relay,
         }) {
-            Ok(name) => println!("rustdesk-custom_serverd-{}.exe", name),
+            Ok(name) => println!("hostcore-custom_serverd-{}.exe", name),
             Err(e) => println!("{:?}", e),
         }
     }

@@ -7,7 +7,7 @@ use dbus::{
     message::{MessageType, SignalArgs},
     Message, Path,
 };
-use hbb_common::{
+use hostbase::{
     anyhow::ensure,
     bail, log,
     tokio::{self, sync::watch},
@@ -80,7 +80,7 @@ fn monitor_seat(state: &watch::Sender<Seat>) {
     while !state.is_closed() {
         if let Err(err) = listen_for_seat_changes(state) {
             state.send_replace(Seat::Unavailable);
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 Duration::from_secs(30),
                 warn,
                 "uinput suspended until seat monitoring is re-established: {err}"

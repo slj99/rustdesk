@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 use super::ipc_auth::active_uid;
 use crate::ipc::{connect, Data};
-use hbb_common::{config, log, ResultType};
+use hostbase::{config, log, ResultType};
 use std::{
     ffi::CString,
     io::{Error, ErrorKind},
@@ -13,7 +13,7 @@ struct FdGuard(i32);
 impl Drop for FdGuard {
     fn drop(&mut self) {
         unsafe {
-            hbb_common::libc::close(self.0);
+            hostbase::libc::close(self.0);
         }
     }
 }
@@ -43,12 +43,12 @@ fn expected_ipc_parent_mode(postfix: &str) -> u32 {
 
 fn open_ipc_parent_dir_fd(parent_c: &CString) -> std::io::Result<i32> {
     let fd = unsafe {
-        hbb_common::libc::open(
+        hostbase::libc::open(
             parent_c.as_ptr(),
-            hbb_common::libc::O_RDONLY
-                | hbb_common::libc::O_DIRECTORY
-                | hbb_common::libc::O_CLOEXEC
-                | hbb_common::libc::O_NOFOLLOW,
+            hostbase::libc::O_RDONLY
+                | hostbase::libc::O_DIRECTORY
+                | hostbase::libc::O_CLOEXEC
+                | hostbase::libc::O_NOFOLLOW,
         )
     };
     if fd < 0 {
@@ -99,13 +99,13 @@ fn remove_parent_entry_via_fd(
             ),
         )
     })?;
-    let mut stat: hbb_common::libc::stat = unsafe { std::mem::zeroed() };
+    let mut stat: hostbase::libc::stat = unsafe { std::mem::zeroed() };
     let stat_rc = unsafe {
-        hbb_common::libc::fstatat(
+        hostbase::libc::fstatat(
             parent_fd,
             entry_c.as_ptr(),
             &mut stat,
-            hbb_common::libc::AT_SYMLINK_NOFOLLOW,
+            hostbase::libc::AT_SYMLINK_NOFOLLOW,
         )
     };
     if stat_rc != 0 {
@@ -125,15 +125,15 @@ fn remove_parent_entry_via_fd(
         .into());
     }
 
-    let is_dir = (stat.st_mode & (hbb_common::libc::S_IFMT as hbb_common::libc::mode_t))
-        == hbb_common::libc::S_IFDIR;
+    let is_dir = (stat.st_mode & (hostbase::libc::S_IFMT as hostbase::libc::mode_t))
+        == hostbase::libc::S_IFDIR;
     let unlink_flags = if is_dir {
-        hbb_common::libc::AT_REMOVEDIR
+        hostbase::libc::AT_REMOVEDIR
     } else {
         0
     };
     let unlink_rc =
-        unsafe { hbb_common::libc::unlinkat(parent_fd, entry_c.as_ptr(), unlink_flags) };
+        unsafe { hostbase::libc::unlinkat(parent_fd, entry_c.as_ptr(), unlink_flags) };
     if unlink_rc != 0 {
         let err = std::io::Error::last_os_error();
         if err.kind() == ErrorKind::NotFound {
@@ -251,18 +251,18 @@ pub(crate) fn ensure_secure_ipc_parent_dir(path: &str, postfix: &str) -> ResultT
         Err(open_err) => {
             // If the directory doesn't exist yet, create it with the expected mode. The parent
             // dir is intended to be a single-level /tmp path, so mkdir is sufficient here.
-            if open_err.raw_os_error() == Some(hbb_common::libc::ENOENT) {
+            if open_err.raw_os_error() == Some(hostbase::libc::ENOENT) {
                 let expected_mode = expected_ipc_parent_mode(postfix);
                 let rc = unsafe {
-                    hbb_common::libc::mkdir(
+                    hostbase::libc::mkdir(
                         parent_c.as_ptr(),
-                        expected_mode as hbb_common::libc::mode_t,
+                        expected_mode as hostbase::libc::mode_t,
                     )
                 };
                 if rc != 0 {
                     let mkdir_err = std::io::Error::last_os_error();
                     // Handle a race where another process created the directory first.
-                    if mkdir_err.raw_os_error() != Some(hbb_common::libc::EEXIST) {
+                    if mkdir_err.raw_os_error() != Some(hostbase::libc::EEXIST) {
                         return Err(Error::new(
                             mkdir_err.kind(),
                             format!(
@@ -306,8 +306,8 @@ pub(crate) fn ensure_secure_ipc_parent_dir(path: &str, postfix: &str) -> ResultT
     };
     let _fd_guard = FdGuard(fd);
 
-    let mut st: hbb_common::libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { hbb_common::libc::fstat(fd, &mut st as *mut _) } != 0 {
+    let mut st: hostbase::libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { hostbase::libc::fstat(fd, &mut st as *mut _) } != 0 {
         let os_err = std::io::Error::last_os_error();
         return Err(Error::new(
             os_err.kind(),
@@ -321,7 +321,7 @@ pub(crate) fn ensure_secure_ipc_parent_dir(path: &str, postfix: &str) -> ResultT
         .into());
     }
     let mode = st.st_mode as u32;
-    let is_dir = (mode & (hbb_common::libc::S_IFMT as u32)) == (hbb_common::libc::S_IFDIR as u32);
+    let is_dir = (mode & (hostbase::libc::S_IFMT as u32)) == (hostbase::libc::S_IFDIR as u32);
     if !is_dir {
         return Err(Error::new(
             ErrorKind::PermissionDenied,
@@ -334,22 +334,22 @@ pub(crate) fn ensure_secure_ipc_parent_dir(path: &str, postfix: &str) -> ResultT
         .into());
     }
 
-    let expected_uid = unsafe { hbb_common::libc::geteuid() as u32 };
+    let expected_uid = unsafe { hostbase::libc::geteuid() as u32 };
     let mut owner_uid = st.st_uid as u32;
     let mut adopted_foreign_service_parent = false;
     // Service-scoped IPC may be created by different privilege contexts historically.
     // If running as root on protected service postfix, try adopting ownership first.
     if owner_uid != expected_uid && expected_uid == 0 && config::is_service_ipc_postfix(postfix) {
         let rc = unsafe {
-            hbb_common::libc::fchown(
+            hostbase::libc::fchown(
                 fd,
-                expected_uid as hbb_common::libc::uid_t,
-                hbb_common::libc::gid_t::MAX,
+                expected_uid as hostbase::libc::uid_t,
+                hostbase::libc::gid_t::MAX,
             )
         };
         if rc == 0 {
-            let mut st2: hbb_common::libc::stat = unsafe { std::mem::zeroed() };
-            if unsafe { hbb_common::libc::fstat(fd, &mut st2 as *mut _) } == 0 {
+            let mut st2: hostbase::libc::stat = unsafe { std::mem::zeroed() };
+            if unsafe { hostbase::libc::fstat(fd, &mut st2 as *mut _) } == 0 {
                 owner_uid = st2.st_uid as u32;
                 st = st2;
                 adopted_foreign_service_parent = true;
@@ -387,7 +387,7 @@ pub(crate) fn ensure_secure_ipc_parent_dir(path: &str, postfix: &str) -> ResultT
     let had_untrusted_parent_mode = (current_mode & 0o022) != 0;
     if repaired_parent_mode {
         // Use fchmod on the opened fd to avoid path-race between check and chmod.
-        if unsafe { hbb_common::libc::fchmod(fd, expected_mode as hbb_common::libc::mode_t) } != 0 {
+        if unsafe { hostbase::libc::fchmod(fd, expected_mode as hostbase::libc::mode_t) } != 0 {
             let os_err = std::io::Error::last_os_error();
             return Err(Error::new(
                 os_err.kind(),
@@ -469,12 +469,12 @@ fn write_pid_file(path: &Path) -> ResultType<()> {
             format!("invalid pid file path '{}': {}", path.display(), err),
         )
     })?;
-    let flags = hbb_common::libc::O_WRONLY
-        | hbb_common::libc::O_CREAT
-        | hbb_common::libc::O_CLOEXEC
-        | hbb_common::libc::O_NOFOLLOW
-        | hbb_common::libc::O_NONBLOCK;
-    let fd = unsafe { hbb_common::libc::open(path_c.as_ptr(), flags, 0o0600) };
+    let flags = hostbase::libc::O_WRONLY
+        | hostbase::libc::O_CREAT
+        | hostbase::libc::O_CLOEXEC
+        | hostbase::libc::O_NOFOLLOW
+        | hostbase::libc::O_NONBLOCK;
+    let fd = unsafe { hostbase::libc::open(path_c.as_ptr(), flags, 0o0600) };
     if fd < 0 {
         let os_err = std::io::Error::last_os_error();
         return Err(Error::new(
@@ -488,8 +488,8 @@ fn write_pid_file(path: &Path) -> ResultType<()> {
         .into());
     }
     let _fd_guard = FdGuard(fd);
-    let mut stat: hbb_common::libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { hbb_common::libc::fstat(fd, &mut stat) } != 0 {
+    let mut stat: hostbase::libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { hostbase::libc::fstat(fd, &mut stat) } != 0 {
         let os_err = std::io::Error::last_os_error();
         return Err(Error::new(
             os_err.kind(),
@@ -497,8 +497,8 @@ fn write_pid_file(path: &Path) -> ResultType<()> {
         )
         .into());
     }
-    if (stat.st_mode & (hbb_common::libc::S_IFMT as hbb_common::libc::mode_t))
-        != (hbb_common::libc::S_IFREG as hbb_common::libc::mode_t)
+    if (stat.st_mode & (hostbase::libc::S_IFMT as hostbase::libc::mode_t))
+        != (hostbase::libc::S_IFREG as hostbase::libc::mode_t)
     {
         return Err(Error::new(
             ErrorKind::PermissionDenied,
@@ -506,7 +506,7 @@ fn write_pid_file(path: &Path) -> ResultType<()> {
         )
         .into());
     }
-    let expected_uid = unsafe { hbb_common::libc::geteuid() as u32 };
+    let expected_uid = unsafe { hostbase::libc::geteuid() as u32 };
     if stat.st_uid as u32 != expected_uid {
         return Err(Error::new(
             ErrorKind::PermissionDenied,
@@ -519,7 +519,7 @@ fn write_pid_file(path: &Path) -> ResultType<()> {
         )
         .into());
     }
-    if unsafe { hbb_common::libc::fchmod(fd, 0o600) } != 0 {
+    if unsafe { hostbase::libc::fchmod(fd, 0o600) } != 0 {
         let os_err = std::io::Error::last_os_error();
         return Err(Error::new(
             os_err.kind(),
@@ -527,7 +527,7 @@ fn write_pid_file(path: &Path) -> ResultType<()> {
         )
         .into());
     }
-    if unsafe { hbb_common::libc::ftruncate(fd, 0) } != 0 {
+    if unsafe { hostbase::libc::ftruncate(fd, 0) } != 0 {
         let os_err = std::io::Error::last_os_error();
         return Err(Error::new(
             os_err.kind(),
@@ -548,9 +548,9 @@ fn write_pid_file(path: &Path) -> ResultType<()> {
     let mut written = 0usize;
     while written < buf.len() {
         let rc = unsafe {
-            hbb_common::libc::write(
+            hostbase::libc::write(
                 fd,
-                buf[written..].as_ptr() as *const hbb_common::libc::c_void,
+                buf[written..].as_ptr() as *const hostbase::libc::c_void,
                 buf.len() - written,
             )
         };
@@ -613,31 +613,31 @@ pub(crate) fn write_pid(postfix: &str) {
 #[inline]
 fn read_pid_file_secure(path: &Path) -> Option<usize> {
     let path_c = CString::new(path.as_os_str().as_bytes().to_vec()).ok()?;
-    let flags = hbb_common::libc::O_RDONLY
-        | hbb_common::libc::O_CLOEXEC
-        | hbb_common::libc::O_NOFOLLOW
-        | hbb_common::libc::O_NONBLOCK;
-    let fd = unsafe { hbb_common::libc::open(path_c.as_ptr(), flags) };
+    let flags = hostbase::libc::O_RDONLY
+        | hostbase::libc::O_CLOEXEC
+        | hostbase::libc::O_NOFOLLOW
+        | hostbase::libc::O_NONBLOCK;
+    let fd = unsafe { hostbase::libc::open(path_c.as_ptr(), flags) };
     if fd < 0 {
         return None;
     }
     let _fd_guard = FdGuard(fd);
 
-    let mut stat: hbb_common::libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { hbb_common::libc::fstat(fd, &mut stat) } != 0 {
+    let mut stat: hostbase::libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { hostbase::libc::fstat(fd, &mut stat) } != 0 {
         return None;
     }
-    if (stat.st_mode & (hbb_common::libc::S_IFMT as hbb_common::libc::mode_t))
-        != (hbb_common::libc::S_IFREG as hbb_common::libc::mode_t)
+    if (stat.st_mode & (hostbase::libc::S_IFMT as hostbase::libc::mode_t))
+        != (hostbase::libc::S_IFREG as hostbase::libc::mode_t)
     {
         return None;
     }
 
     let mut buffer = [0u8; 64];
     let read_len = unsafe {
-        hbb_common::libc::read(
+        hostbase::libc::read(
             fd,
-            buffer.as_mut_ptr() as *mut hbb_common::libc::c_void,
+            buffer.as_mut_ptr() as *mut hostbase::libc::c_void,
             buffer.len(),
         )
     };
@@ -672,7 +672,7 @@ pub(crate) async fn check_pid(postfix: &str) -> bool {
     let pid_file = std::path::PathBuf::from(get_pid_file(postfix));
     if let Some(pid) = read_pid_file_secure(&pid_file) {
         if pid > 0 {
-            let mut sys = hbb_common::sysinfo::System::new();
+            let mut sys = hostbase::sysinfo::System::new();
             sys.refresh_processes();
             if let Some(p) = sys.process(pid.into()) {
                 if let Some(current) = sys.process((std::process::id() as usize).into()) {
@@ -715,7 +715,7 @@ mod tests {
     #[test]
     fn test_remove_ipc_entry_via_secure_parent_fd_clears_an_empty_directory_squatter() {
         let unique = format!(
-            "rustdesk-ipc-entry-remove-test-{}-{}",
+            "hostcore-ipc-entry-remove-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -772,7 +772,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let unique = format!(
-            "rustdesk-ipc-pid-file-test-{}-{}",
+            "hostcore-ipc-pid-file-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -801,7 +801,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let unique = format!(
-            "rustdesk-ipc-secure-dir-test-{}-{}",
+            "hostcore-ipc-secure-dir-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -827,7 +827,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let unique = format!(
-            "rustdesk-ipc-secure-dir-create-test-{}-{}",
+            "hostcore-ipc-secure-dir-create-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -860,7 +860,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
 
         let unique = format!(
-            "rustdesk-ipc-scrub-test-{}-{}",
+            "hostcore-ipc-scrub-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -904,7 +904,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
 
         let unique = format!(
-            "rustdesk-ipc-scrub-fd-bind-test-{}-{}",
+            "hostcore-ipc-scrub-fd-bind-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -955,7 +955,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let unique = format!(
-            "rustdesk-ipc-secure-dir-order-test-{}-{}",
+            "hostcore-ipc-secure-dir-order-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

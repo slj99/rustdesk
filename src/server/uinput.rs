@@ -4,7 +4,7 @@ use evdev::{
     uinput::{VirtualDevice, VirtualDeviceBuilder},
     AttributeSet, EventType, InputEvent,
 };
-use hbb_common::{
+use hostbase::{
     allow_err, bail, log,
     tokio::{self, runtime::Runtime},
     ResultType,
@@ -191,7 +191,7 @@ pub mod client {
 
         fn log_layout_error(result: &ResultType<()>) {
             if let Err(error) = result {
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     LAYOUT_ERROR_LOG_INTERVAL,
                     error,
                     "Uinput layout-aware keyboard input failed: {}",
@@ -378,7 +378,7 @@ pub mod service {
         session::{Connection, SessionChanges},
         *,
     };
-    use hbb_common::lazy_static;
+    use hostbase::lazy_static;
     #[cfg(target_os = "linux")]
     use parity_tokio_ipc::Connection as RawIpcConnection;
     use scrap::wayland::{
@@ -895,7 +895,7 @@ pub mod service {
                             _ => false,
                         },
                         Err(error) if matches!(key, enigo::Key::Raw(_)) => {
-                            hbb_common::throttled_log!(
+                            hostbase::throttled_log!(
                                 RAW_KEY_STATE_ERROR_LOG_INTERVAL,
                                 error,
                                 "Failed to query uinput layout modifier state: {}",
@@ -1154,7 +1154,7 @@ pub mod service {
 
     #[cfg(target_os = "linux")]
     fn authorize_uinput_peer(postfix: &str, stream: &RawIpcConnection) -> bool {
-        if !hbb_common::config::is_service_ipc_postfix(postfix) {
+        if !hostbase::config::is_service_ipc_postfix(postfix) {
             return true;
         }
         let peer_uid = ipc::peer_uid_from_fd(stream.as_raw_fd());
@@ -1247,7 +1247,7 @@ pub mod service {
     #[cfg(test)]
     mod session_tests {
         use super::*;
-        use hbb_common::tokio::{
+        use hostbase::tokio::{
             sync::watch,
             time::{timeout, Duration},
         };

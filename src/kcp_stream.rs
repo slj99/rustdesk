@@ -1,4 +1,4 @@
-use hbb_common::{
+use hostbase::{
     anyhow,
     bytes::{Bytes, BytesMut},
     bytes_codec::BytesCodec,
@@ -21,10 +21,10 @@ pub struct KcpStream {
 }
 
 const KCP_IO_ERR_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
-static KCP_SEND_ERR_LOG: hbb_common::log_throttle::LogThrottle =
-    hbb_common::log_throttle::LogThrottle::new(KCP_IO_ERR_LOG_INTERVAL);
-static KCP_RECV_ERR_LOG: hbb_common::log_throttle::LogThrottle =
-    hbb_common::log_throttle::LogThrottle::new(KCP_IO_ERR_LOG_INTERVAL);
+static KCP_SEND_ERR_LOG: hostbase::log_throttle::LogThrottle =
+    hostbase::log_throttle::LogThrottle::new(KCP_IO_ERR_LOG_INTERVAL);
+static KCP_RECV_ERR_LOG: hostbase::log_throttle::LogThrottle =
+    hostbase::log_throttle::LogThrottle::new(KCP_IO_ERR_LOG_INTERVAL);
 
 impl KcpStream {
     // Opt in to KCP's built-in congestion window (nc=0) instead of the pure turbo profile

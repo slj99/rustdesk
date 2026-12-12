@@ -16,7 +16,7 @@ use base::config::keys;
 #[cfg(all(feature = "unix-file-copy-paste", target_os = "linux"))]
 use clipboard::platform::unix::fuse::{init_fuse_context, uninit_fuse_context};
 #[cfg(target_os = "android")]
-use hbb_common::config::option2bool;
+use hostbase::config::option2bool;
 #[cfg(target_os = "android")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
@@ -140,7 +140,7 @@ fn decode_text_clipboard(clipboard: &Clipboard) -> Option<String> {
         return None;
     }
     if clipboard.compress {
-        let bytes = hbb_common::compress::decompress(&clipboard.content);
+        let bytes = hostbase::compress::decompress(&clipboard.content);
         return decode_utf8_prefix(&bytes);
     }
     decode_utf8_prefix(&clipboard.content)
@@ -181,7 +181,7 @@ impl Handler {
                 match clipboard::platform::unix::serv_files::sync_files(&urls) {
                     Ok(()) => {
                         // Use `send_data()` here to reuse `handle_file_clip()` in `connection.rs`.
-                        hbb_common::allow_err!(clipboard::send_data(
+                        hostbase::allow_err!(clipboard::send_data(
                             0,
                             unix_file_clip::get_format_list()
                         ));
@@ -289,7 +289,7 @@ impl Handler {
                             if contents.iter().any(|c| c.next_raw) {
                                 // Wrap the future with a `Timeout` in an async block to avoid panic.
                                 // We cannot use `rt.block_on(timeout(1000, stream.next_raw()))` here, because it causes panic:
-                                // thread '<unnamed>' panicked at D:\Projects\rust\rustdesk\libs\hbb_common\src\lib.rs:98:5:
+                                // thread '<unnamed>' panicked at D:\Projects\rust\rustdesk\libs\hostbase\src\lib.rs:98:5:
                                 // there is no reactor running, must be called from the context of a Tokio 1.x runtime
                                 // note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
                                 match rt.block_on(async { timeout(1000, stream.next_raw()).await })

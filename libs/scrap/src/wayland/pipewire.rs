@@ -24,7 +24,7 @@ use lazy_static::lazy_static;
 use serde::{Deserialize, Serialize};
 
 use base::platform::linux::{WaylandDisplayInfo, CMD_SH};
-use hbb_common::{anyhow::anyhow, bail, config, serde_json, ResultType};
+use hostbase::{anyhow::anyhow, bail, config, serde_json, ResultType};
 
 use super::capturable::PixelProvider;
 use super::capturable::{Capturable, Recorder};
@@ -454,7 +454,7 @@ fn read_linear_dmabuf(
     h: usize,
     out: &mut Vec<u8>,
 ) -> Result<bool, Box<dyn Error>> {
-    use hbb_common::libc;
+    use hostbase::libc;
     #[repr(C)]
     struct DmaBufSync {
         flags: u64,
@@ -534,7 +534,7 @@ fn read_linear_dmabuf(
     if unsafe { libc::munmap(map, len) } != 0 {
         let err = std::io::Error::last_os_error();
         // Runs once per frame, so a persistent failure must not write a line per frame.
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             Duration::from_secs(60),
             warn,
             "[gstreamer] Failed to unmap DMA-BUF frame: {}",

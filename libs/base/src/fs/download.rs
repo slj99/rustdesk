@@ -6,7 +6,7 @@ use crate::message_proto::{
     file_transfer_send_confirm_request, FileEntry, FileTransferBlock, FileTransferDigest,
     FileTransferSendConfirmRequest, FileType,
 };
-use hbb_common::{anyhow::anyhow, bail, compress::decompress, ResultType};
+use hostbase::{anyhow::anyhow, bail, compress::decompress, ResultType};
 use std::{
     borrow::Cow,
     io::ErrorKind,

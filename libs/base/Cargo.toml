@@ -4,7 +4,7 @@ version = "0.1.0"
 authors = ["rustdesk <info@rustdesk.com>"]
 edition = "2018"
 
-# Code that only RustDesk itself uses. `hbb_common` stays the crate shared with
+# Code that only RustDesk itself uses. `hostbase` stays the crate shared with
 # the server, so anything the server never touches belongs here instead.
 
 [features]
@@ -15,7 +15,7 @@ default = []
 wayland_probe = []
 
 [dependencies]
-hbb_common = { path = "../hbb_common" }
+hostbase = { path = "../hostbase" }
 protobuf = { version = "3.7", features = ["with-bytes"] }
 # the generated protobuf code refers to `::bytes::Bytes` (tokio_bytes codegen)
 bytes = { version = "1.10", features = ["serde"] }

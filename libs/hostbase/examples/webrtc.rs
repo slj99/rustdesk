@@ -1,7 +1,7 @@
-extern crate hbb_common;
+extern crate hostbase;
 
 #[cfg(feature = "webrtc")]
-use hbb_common::webrtc::WebRTCStream;
+use hostbase::webrtc::WebRTCStream;
 
 use std::io::Write;
 use anyhow::Result;
@@ -23,7 +23,7 @@ async fn main() -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let app = Command::new("webrtc-stream")
-        .about("An example of webrtc stream using hbb_common and webrtc-rs")
+        .about("An example of webrtc stream using hostbase and webrtc-rs")
         .arg(
             Arg::new("debug")
                 .long("debug")
@@ -55,7 +55,7 @@ async fn main() -> Result<()> {
                     record.args()
                 )
             })
-            .filter(Some("hbb_common"), log::LevelFilter::Debug)
+            .filter(Some("hostbase"), log::LevelFilter::Debug)
             .init();
     }
 

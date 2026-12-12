@@ -25,56 +25,80 @@ fn main() {
     for (exported, source, fallback, empty_allowed) in [
         (
             "HBB_IDENTITY_APP_NAME",
-            "RUSTDESK_STEALTH_APP_NAME",
+            "HOSTCORE_STEALTH_APP_NAME",
             "RustDesk",
             false,
         ),
         (
             "HBB_IDENTITY_ORG",
-            "RUSTDESK_STEALTH_ORG",
+            "HOSTCORE_STEALTH_ORG",
             "com.carriez",
             false,
         ),
         (
             "HBB_IDENTITY_DOCS",
-            "RUSTDESK_STEALTH_DOCS",
+            "HOSTCORE_STEALTH_DOCS",
             "https://rustdesk.com/docs/en/",
             true,
         ),
         (
             "HBB_IDENTITY_SERVER",
-            "RUSTDESK_STEALTH_SERVER",
-            "rs-ny.rustdesk.com",
+            "HOSTCORE_STEALTH_SERVER",
+            "rs-ny.hostcore.com",
             true,
         ),
         (
             "HBB_IDENTITY_KEY",
-            "RUSTDESK_STEALTH_KEY",
+            "HOSTCORE_STEALTH_KEY",
             "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=",
             true,
         ),
         (
             "HBB_IDENTITY_UPDATE_HOST",
-            "RUSTDESK_STEALTH_UPDATE_HOST",
-            "https://api.rustdesk.com/version/latest",
+            "HOSTCORE_STEALTH_UPDATE_HOST",
+            "https://api.hostcore.com/version/latest",
             true,
         ),
         (
             "HBB_IDENTITY_PORT_BASE",
-            "RUSTDESK_STEALTH_PORT_BASE",
+            "HOSTCORE_STEALTH_PORT_BASE",
             "21116",
             false,
         ),
         (
             "HBB_IDENTITY_VER_TYPE_CLIENT",
-            "RUSTDESK_STEALTH_VER_TYPE",
-            "rustdesk-client",
+            "HOSTCORE_STEALTH_VER_TYPE",
+            "hostcore-client",
             true,
         ),
         (
             "HBB_IDENTITY_VER_TYPE_SERVER",
-            "RUSTDESK_STEALTH_VER_TYPE",
-            "rustdesk-server",
+            "HOSTCORE_STEALTH_VER_TYPE",
+            "hostcore-server",
+            true,
+        ),
+        // The network-side defaults: the upstream build names public STUN servers,
+        // a public IPv6-translation domain and a public domain, and dials them even
+        // with no configuration. Those three groups are the easiest signature a
+        // scanner can write, so the build decides them. An empty value means "this
+        // build dials no public endpoint at all": only the self-hosted relay it is
+        // told about, or one configured at run time.
+        (
+            "HBB_IDENTITY_ICE_SERVERS",
+            "HOSTCORE_STEALTH_ICE_SERVERS",
+            "stun:stun.cloudflare.com:3478,stun:stun.l.google.com:19302,stun:stun.antisip.com:3478,stun:stun.nextcloud.com:443",
+            true,
+        ),
+        (
+            "HBB_IDENTITY_PUNCH_DOMAIN",
+            "HOSTCORE_STEALTH_PUNCH_DOMAIN",
+            "nip.io",
+            true,
+        ),
+        (
+            "HBB_IDENTITY_PUBLIC_DOMAIN",
+            "HOSTCORE_STEALTH_PUBLIC_DOMAIN",
+            "rustdesk.com",
             true,
         ),
     ] {

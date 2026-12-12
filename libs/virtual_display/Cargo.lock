@@ -212,7 +212,7 @@ name = "dylib_virtual_display"
 version = "0.1.0"
 dependencies = [
  "cc",
- "hbb_common",
+ "hostbase",
  "lazy_static",
  "serde",
  "serde_derive",
@@ -378,7 +378,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "hbb_common"
+name = "hostbase"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1138,7 +1138,7 @@ name = "virtual_display"
 version = "0.1.0"
 dependencies = [
  "dylib_virtual_display",
- "hbb_common",
+ "hostbase",
  "lazy_static",
  "libloading",
 ]

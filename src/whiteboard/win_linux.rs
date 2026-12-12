@@ -1,4 +1,4 @@
-use hbb_common::{bail, ResultType};
+use hostbase::{bail, ResultType};
 use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Point, Rect, Transform};
 use ttf_parser::Face;
 // A helper struct to bridge `ttf-parser` and `tiny-skia`.

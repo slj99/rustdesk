@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use hbb_common::log;
+use hostbase::log;
 use serde::{Deserialize, Serialize};
 
 const LOCAL_CONFIG_KEY: &str = "keyboard-shortcuts";
@@ -247,7 +247,7 @@ pub fn event_to_key_name(event: &rdev::Event) -> Option<String> {
 /// bindings). Call this once at startup and again whenever the config is
 /// written.
 pub fn reload_from_config() {
-    let raw = hbb_common::config::LocalConfig::get_option(LOCAL_CONFIG_KEY);
+    let raw = hostbase::config::LocalConfig::get_option(LOCAL_CONFIG_KEY);
     #[cfg(target_os = "linux")]
     let is_wayland = crate::platform::linux::current_is_wayland();
     #[cfg(not(target_os = "linux"))]
@@ -344,7 +344,7 @@ pub fn match_event(event: &rdev::Event) -> Option<String> {
             Ok(true) => return None,
             Ok(false) => {}
             Err(err) => {
-                hbb_common::throttled_log!(std::time::Duration::from_secs(5), warn,
+                hostbase::throttled_log!(std::time::Duration::from_secs(5), warn,
                     "Cannot identify AltGraph for keyboard shortcuts: {}", err);
                 return None;
             }
@@ -371,10 +371,10 @@ lazy_static::lazy_static! {
     /// Actions waiting for the release of the key that fired them, with the
     /// session that fired them. See `runs_on_release`.
     static ref RELEASE_ACTIONS: std::sync::Mutex<
-        std::collections::HashMap<rdev::Key, (hbb_common::SessionID, String)>,
+        std::collections::HashMap<rdev::Key, (hostbase::SessionID, String)>,
     > = Default::default();
     static ref RELEASED_MODIFIERS: std::sync::Mutex<
-        std::collections::HashMap<hbb_common::SessionID, std::collections::HashMap<rdev::Key, rdev::Event>>,
+        std::collections::HashMap<hostbase::SessionID, std::collections::HashMap<rdev::Key, rdev::Event>>,
     > = Default::default();
 }
 
@@ -404,7 +404,7 @@ pub fn runs_on_release(action_id: &str) -> bool {
 /// still owes on key release. Fired keys are physical and stay owned until
 /// their release, whichever session gets it.
 #[cfg(feature = "flutter")]
-pub fn clear_session_state(session_id: &hbb_common::SessionID) {
+pub fn clear_session_state(session_id: &hostbase::SessionID) {
     RELEASE_ACTIONS.lock().unwrap().retain(|_, (sid, _)| sid != session_id);
     let held = RELEASED_MODIFIERS.lock().unwrap().remove(session_id);
     if let Some(held) = held {
@@ -439,7 +439,7 @@ pub(super) fn release_modifier_on_leave(key: rdev::Key) -> bool {
 }
 
 #[cfg(feature = "flutter")]
-pub fn enter_view_only(session_id: &hbb_common::SessionID) {
+pub fn enter_view_only(session_id: &hostbase::SessionID) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if super::IS_RDEV_ENABLED.load(std::sync::atomic::Ordering::SeqCst) {
         return;
@@ -452,7 +452,7 @@ pub fn enter_view_only(session_id: &hbb_common::SessionID) {
 }
 
 #[cfg(feature = "flutter")]
-pub fn transfer_released_modifiers(from: &hbb_common::SessionID, to: &hbb_common::SessionID) {
+pub fn transfer_released_modifiers(from: &hostbase::SessionID, to: &hostbase::SessionID) {
     if from == to {
         return;
     }
@@ -478,7 +478,7 @@ pub fn transfer_released_modifiers(from: &hbb_common::SessionID, to: &hbb_common
 /// remote key releases go to the session the chord was typed into.
 #[cfg(feature = "flutter")]
 pub fn try_dispatch(
-    session_id: Option<&hbb_common::SessionID>,
+    session_id: Option<&hostbase::SessionID>,
     event: &rdev::Event,
     keyboard_mode: &str,
     peer: impl FnOnce() -> String,
@@ -554,7 +554,7 @@ pub fn try_dispatch(
 }
 
 #[cfg(feature = "flutter")]
-fn push_shortcut_event(session_id: &hbb_common::SessionID, action_id: &str) {
+fn push_shortcut_event(session_id: &hostbase::SessionID, action_id: &str) {
     if let Some(session) = crate::flutter::sessions::get_session_by_session_id(session_id) {
         session.ui_handler.push_event_to(
             "shortcut_triggered",
@@ -566,7 +566,7 @@ fn push_shortcut_event(session_id: &hbb_common::SessionID, action_id: &str) {
 
 #[cfg(feature = "flutter")]
 fn restore_remote_modifiers(
-    session_id: &hbb_common::SessionID,
+    session_id: &hostbase::SessionID,
     event: &rdev::Event,
     keyboard_mode: &str,
     peer: impl FnOnce() -> String,
@@ -626,7 +626,7 @@ fn release_remote_non_modifiers(
 /// `send` instead of the globally current session.
 #[cfg(feature = "flutter")]
 fn release_remote_keys(
-    session_id: &hbb_common::SessionID,
+    session_id: &hostbase::SessionID,
     keyboard_mode: &str,
     peer: &str,
     send: &impl Fn(&base::message_proto::KeyEvent),
@@ -1074,7 +1074,7 @@ mod tests {
 
         let _guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let chord = enable_defaults_and_hold_chord();
-        let dispatch = |sid: &hbb_common::SessionID, e: &rdev::Event| {
+        let dispatch = |sid: &hostbase::SessionID, e: &rdev::Event| {
             try_dispatch(Some(sid), e, "map", || "windows".into(), |_| {})
         };
 
@@ -1507,7 +1507,7 @@ mod tests {
                 Binding { action: action_id::SCREENSHOT.into(), mods: prefix(), key: "p".into() },
             ],
         });
-        let dispatch = |sid: &hbb_common::SessionID, e: &rdev::Event| {
+        let dispatch = |sid: &hostbase::SessionID, e: &rdev::Event| {
             try_dispatch(Some(sid), e, "map", || "windows".into(), |_| {})
         };
         let pending_for = |k: Key| RELEASE_ACTIONS.lock().unwrap().get(&k).cloned();
@@ -1564,9 +1564,9 @@ mod tests {
     }
 
     #[cfg(feature = "flutter")]
-    const SID_A: hbb_common::SessionID = hbb_common::SessionID::from_u128(0xA);
+    const SID_A: hostbase::SessionID = hostbase::SessionID::from_u128(0xA);
     #[cfg(feature = "flutter")]
-    const SID_B: hbb_common::SessionID = hbb_common::SessionID::from_u128(0xB);
+    const SID_B: hostbase::SessionID = hostbase::SessionID::from_u128(0xB);
 
     #[cfg(feature = "flutter")]
     fn fired_keys() -> std::collections::HashSet<rdev::Key> {

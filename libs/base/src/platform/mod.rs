@@ -8,7 +8,7 @@ pub mod macos;
 pub mod windows;
 
 #[cfg(not(debug_assertions))]
-use hbb_common::{config::Config, log};
+use hostbase::{config::Config, log};
 #[cfg(not(debug_assertions))]
 use std::process::exit;
 

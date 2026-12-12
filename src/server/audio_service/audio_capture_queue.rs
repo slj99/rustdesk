@@ -1,5 +1,5 @@
 use super::{send_f32, GenericService};
-use hbb_common::{
+use hostbase::{
     anyhow::{bail, Context, Result},
     log,
 };

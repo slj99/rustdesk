@@ -10,7 +10,7 @@ pub(super) fn corrupt_controller_credentials_allow_reenrollment(
         serde_json::from_str(&PeerConfig::get_trusted_device_v2(peer_id).unwrap()).unwrap();
     saved["ciphertext"] = serde_json::json!([]);
     let undecryptable = saved.to_string();
-    saved["ciphertext"] = serde_json::json!(hbb_common::password_security::symmetric_crypt(
+    saved["ciphertext"] = serde_json::json!(hostbase::password_security::symmetric_crypt(
         &token[..TOKEN_BYTES - 1],
         true
     )
@@ -53,7 +53,7 @@ pub(super) async fn service_sync_preserves_grants_and_revocations() {
     assert!(is_trusted(&retained).await);
     assert!(is_trusted(&added).await);
     // Installation imports this file, including the original grant deadlines.
-    let imported: Config2 = hbb_common::config::load_path(Config2::file());
+    let imported: Config2 = hostbase::config::load_path(Config2::file());
     assert_eq!(
         imported, current,
         "The service importer must receive current grants"
@@ -86,7 +86,7 @@ async fn unavailable_host_clears_local_trust_before_removal() {
     let settings = Config::get();
     let options = Config::get_options();
     config::refresh_from_server().await.unwrap();
-    let imported: Config2 = hbb_common::config::load_path(Config2::file());
+    let imported: Config2 = hostbase::config::load_path(Config2::file());
     assert_eq!(Config::get(), settings);
     assert_eq!(imported.options, options);
     assert!(configuration::devices().await.is_empty());
@@ -134,8 +134,8 @@ pub(super) async fn unknown_expiration_preserves_login_and_settings() {
     let key = keys::OPTION_TRUSTED_DEVICE_EXPIRATION;
     for layer in [
         None,
-        Some(&*hbb_common::config::DEFAULT_SETTINGS),
-        Some(&*hbb_common::config::OVERWRITE_SETTINGS),
+        Some(&*hostbase::config::DEFAULT_SETTINGS),
+        Some(&*hostbase::config::OVERWRITE_SETTINGS),
     ] {
         if let Some(layer) = layer {
             layer.write().unwrap().insert(key.into(), "14".into());
@@ -158,7 +158,7 @@ pub(super) async fn unknown_expiration_preserves_login_and_settings() {
             super::super::policy::DEFAULT_DAYS
         );
         let stored: Config2 =
-            hbb_common::toml::from_str(&fs::read_to_string(Config2::file()).unwrap()).unwrap();
+            hostbase::toml::from_str(&fs::read_to_string(Config2::file()).unwrap()).unwrap();
         assert_eq!(stored.options["trusted-device-expiration-test"], "Y");
         let (_, valid, _) = login.unwrap().unwrap();
         assert!(!valid);
@@ -194,7 +194,7 @@ pub(super) async fn unusable_grant_scope_keeps_current_password_totp_available()
     changed
         .options
         .insert("2fa".into(), "changed-secret".into());
-    hbb_common::config::store_path(path.clone(), changed).unwrap();
+    hostbase::config::store_path(path.clone(), changed).unwrap();
     let login = host::begin(proof(PASSWORD, &token)).await;
     fs::write(&path, saved).unwrap();
     assert!(login.is_err());

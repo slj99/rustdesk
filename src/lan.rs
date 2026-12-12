@@ -1,6 +1,6 @@
 #[cfg(not(target_os = "ios"))]
-use hbb_common::whoami;
-use hbb_common::{
+use hostbase::whoami;
+use hostbase::{
     allow_err,
     anyhow::bail,
     config::Config,

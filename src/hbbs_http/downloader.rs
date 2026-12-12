@@ -1,5 +1,5 @@
 use super::create_http_client_async_with_url_strict;
-use hbb_common::{
+use hostbase::{
     bail,
     lazy_static::lazy_static,
     log,
@@ -232,7 +232,7 @@ async fn do_download(
                     Ok(Some(chunk)) => {
                         let next_size = downloaded_size
                             .checked_add(chunk.len() as u64)
-                            .ok_or_else(|| hbb_common::anyhow::anyhow!("Download size overflow"))?;
+                            .ok_or_else(|| hostbase::anyhow::anyhow!("Download size overflow"))?;
                         if next_size > request.expected_size {
                             bail!(
                                 "Download size exceeds expected size: expected {}, got {}",

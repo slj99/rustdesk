@@ -1,5 +1,5 @@
 <#
-Builds a stealth (隐密) Windows client: librustdesk.dll with the `stealth` cargo
+Builds a stealth (隐密) Windows client: hostcore.dll with the `stealth` cargo
 feature, brand images and the PE version resource neutralized, then the Flutter
 windows runner that bundles it.
 
@@ -34,6 +34,13 @@ param(
     [string]$Key = '',
     [string]$Api = '',
     [string]$Relay = '',
+    # Public endpoints. Every one defaults to "none" here, which is the anti-detection
+    # stance: no public STUN, no public IPv6-translation domain, no public api domain -
+    # this build only ever dials the relay it is given. Pass values to opt back in
+    # ($IceServers is a comma-separated list of stun:host:port).
+    [string]$IceServers = '',
+    [string]$PunchDomain = '',
+    [string]$PublicDomain = '',
     [switch]$SkipFlutter
 )
 
@@ -43,13 +50,38 @@ Set-Location $root
 
 . (Join-Path $PSScriptRoot 'identity-env.ps1')
 Set-StealthIdentity -App $App -Org $Org -PortBase $PortBase -Docs $Docs `
-    -Server $Server -Key $Key -Api $Api -Relay $Relay
+    -Server $Server -Key $Key -Api $Api -Relay $Relay `
+    -IceServers $IceServers -PunchDomain $PunchDomain -PublicDomain $PublicDomain
+
+# Path hygiene (anti-detection layer 4): a release build still prints the source
+# path of every panic site and log call site, and those paths name the machine
+# and the project. rustc rewrites them at compile time, and the flag has to be
+# set once here so both the cargo leg and the cargo run inside `flutter build
+# windows` (CMake inherits our environment) see it.
+. (Join-Path $PSScriptRoot 'build-flags.ps1')
+Set-StealthRustFlags -Tree $root -Triple 'x86_64-pc-windows-msvc' | Out-Null
 
 if (-not $KeepBranding) {
     # the PE version resource follows $App/$Org; blank images come from the same script CI uses
     & (Join-Path $root 'stealth\strip-assets.ps1') -NeutralizeVersionInfo `
         -ProductName $(if ($App) { $App } else { 'Remote' }) -Org $Org
 }
+
+# The vcpkg archives were compiled elsewhere on this machine, and their object files
+# already contain the paths of that build (`D:\vcpkg\buildtrees\...`, the Visual Studio
+# root). rustc's remap cannot reach those; this rewrites them inside the archives, with
+# the same neutral prefixes build-flags.ps1 gave the rust side and the same byte length,
+# so linking a stealth build leaves no machine path behind. Idempotent.
+$py = Resolve-Python
+# Same harness note as in the other builders: python reports on stderr, and under
+# $ErrorActionPreference=Stop that becomes a terminating error.
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& $py (Join-Path $PSScriptRoot 'av-archive.py') --apply --dir "$env:VCPKG_ROOT\installed\x64-windows-static" --tree $root 2>&1 |
+    ForEach-Object { Write-Host "  archive | $_" }
+$archCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($archCode -ne 0) { throw "av-archive failed (exit $archCode)" }
 
 $all = "$Features,stealth"
 Write-Host "cargo build --release --lib --features $all"
@@ -67,7 +99,7 @@ if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed" }
 $out = Join-Path $root 'flutter\build\windows\x64\runner\Release'
 Write-Host ""
 Write-Host "built: $out"
-Write-Host "one-time authorization (elevated):  $out\rustdesk.exe --silent-install"
-Write-Host "                                  then: rustdesk.exe --stealth authorize --password <pw>"
-Write-Host "check predefined server:          rustdesk.exe --stealth status"
-Write-Host "optional: rename rustdesk.exe to a neutral name before installing (service/shortcut names follow it)"
+Write-Host "one-time authorization (elevated):  $out\hostcore.exe --silent-install"
+Write-Host "                                  then: hostcore.exe --stealth authorize --password <pw>"
+Write-Host "check predefined server:          hostcore.exe --stealth status"
+Write-Host "optional: rename hostcore.exe to a neutral name before installing (service/shortcut names follow it)"

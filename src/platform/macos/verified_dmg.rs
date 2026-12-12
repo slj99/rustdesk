@@ -1,5 +1,5 @@
 use super::{update_temp::create_update_temp_dmg_file, ResultType};
-use hbb_common::{anyhow::anyhow, bail, log};
+use hostbase::{anyhow::anyhow, bail, log};
 use std::{
     io::{self, Write},
     os::unix::fs::OpenOptionsExt,
@@ -7,7 +7,7 @@ use std::{
     process::{Command, ExitStatus, Output},
 };
 
-const UPDATE_DMG_MOUNT_TEMPLATE: &str = "/tmp/.rustdeskmount-XXXXXX";
+const UPDATE_DMG_MOUNT_TEMPLATE: &str = "/tmp/.hostcoremount-XXXXXX";
 // macOS 27.0 deprecates hdiutil; this is not diskutil's minimum supported version.
 // Source: hdiutil(1), WHAT'S NEW: https://keith.github.io/xcode-man-pages/hdiutil.1.html
 pub(super) const HDIUTIL_DEPRECATED_MACOS_VERSION: u32 = 27;
@@ -60,7 +60,7 @@ fn open_dmg_file(file: &str, expected_size: Option<u64>) -> ResultType<std::fs::
     }
     let dmg_file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(hbb_common::libc::O_NOFOLLOW | hbb_common::libc::O_NONBLOCK)
+        .custom_flags(hostbase::libc::O_NOFOLLOW | hostbase::libc::O_NONBLOCK)
         .open(file)?;
     let opened_metadata = dmg_file.metadata()?;
     if !opened_metadata.is_file() || expected_size.is_some_and(|size| size != opened_metadata.len())

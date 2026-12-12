@@ -1,4 +1,4 @@
-use hbb_common::{allow_err, bail, lazy_static, log, ResultType};
+use hostbase::{allow_err, bail, lazy_static, log, ResultType};
 use std::{
     io::Error,
     sync::{

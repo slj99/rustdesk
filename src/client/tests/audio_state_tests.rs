@@ -1,6 +1,6 @@
 use super::{create_audio_resampler, AudioDecoder, AudioFormat, AudioFrame, AudioHandler, Stereo};
 use cpal::traits::StreamTrait;
-use hbb_common::{anyhow::anyhow, ResultType};
+use hostbase::{anyhow::anyhow, ResultType};
 use magnum_opus::{Application::LowDelay, Encoder};
 use ringbuf::Rb;
 use std::sync::{

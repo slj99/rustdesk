@@ -1,12 +1,12 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common/hbbs/hbbs.dart';
-import 'package:flutter_hbb/common/widgets/login.dart';
-import 'package:flutter_hbb/common/widgets/peers_view.dart';
-import 'package:flutter_hbb/common/widgets/resizable_side_panel.dart';
-import 'package:flutter_hbb/consts.dart';
-import 'package:flutter_hbb/models/state_model.dart';
+import 'package:hostcore_app/common/hbbs/hbbs.dart';
+import 'package:hostcore_app/common/widgets/login.dart';
+import 'package:hostcore_app/common/widgets/peers_view.dart';
+import 'package:hostcore_app/common/widgets/resizable_side_panel.dart';
+import 'package:hostcore_app/consts.dart';
+import 'package:hostcore_app/models/state_model.dart';
 import 'package:get/get.dart';
 
 import '../../common.dart';

@@ -15,7 +15,7 @@ use crate::{
     ui_interface::{self, *},
 };
 use flutter_rust_bridge::{StreamSink, SyncReturn};
-use hbb_common::{
+use hostbase::{
     config::{self, LocalConfig, PeerConfig, PeerInfoSerde},
     lazy_static, log,
     rendezvous_proto::ConnType,
@@ -73,7 +73,7 @@ fn initialize(app_dir: &str, custom_client_config: &str) {
     }
     #[cfg(target_os = "ios")]
     {
-        use hbb_common::env_logger::*;
+        use hostbase::env_logger::*;
         init_from_env(Env::default().filter_or(DEFAULT_FILTER_ENV, "debug"));
         crate::common::test_nat_type();
     }
@@ -84,7 +84,7 @@ fn initialize(app_dir: &str, custom_client_config: &str) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         // core_main's init_log does not work for flutter since it is only applied to its load_library in main.c
-        hbb_common::init_log(false, "flutter_ffi");
+        hostbase::init_log(false, "flutter_ffi");
     }
 }
 
@@ -1024,7 +1024,7 @@ pub fn main_get_error() -> String {
     get_error()
 }
 
-pub fn main_set_option(key: String, value: String) -> hbb_common::anyhow::Result<()> {
+pub fn main_set_option(key: String, value: String) -> hostbase::anyhow::Result<()> {
     if key == "2fa"
         || key == keys::OPTION_ENABLE_TRUSTED_DEVICES
         || key == keys::OPTION_TRUSTED_DEVICE_EXPIRATION
@@ -1078,7 +1078,7 @@ pub fn main_set_option(key: String, value: String) -> hbb_common::anyhow::Result
         || key.eq("api-server")
     {
         if is_allow_tls_fallback {
-            hbb_common::tls::reset_tls_cache();
+            hostbase::tls::reset_tls_cache();
         }
         set_option(key, value.clone());
         #[cfg(target_os = "android")]
@@ -1099,7 +1099,7 @@ pub fn main_get_options_sync() -> SyncReturn<String> {
     SyncReturn(get_options())
 }
 
-pub fn main_set_options(json: String) -> hbb_common::anyhow::Result<()> {
+pub fn main_set_options(json: String) -> hostbase::anyhow::Result<()> {
     let mut map: HashMap<String, String> = serde_json::from_str(&json).unwrap_or(HashMap::new());
     #[cfg(target_os = "android")]
     {
@@ -1189,7 +1189,7 @@ pub fn main_get_connect_status() -> String {
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        let mut state = hbb_common::config::get_online_state();
+        let mut state = hostbase::config::get_online_state();
         if state > 0 {
             state = 1;
         }
@@ -2380,7 +2380,7 @@ pub fn query_onlines(ids: Vec<String>) {
 }
 
 pub fn version_to_number(v: String) -> SyncReturn<i64> {
-    SyncReturn(hbb_common::get_version_number(&v))
+    SyncReturn(hostbase::get_version_number(&v))
 }
 
 pub fn option_synced() -> bool {
@@ -2675,22 +2675,22 @@ pub fn main_check_hwcodec() {
 }
 
 // The bridge uses ordinary worker threads; desktop IPC needs a runtime at this boundary.
-pub fn main_get_trusted_devices() -> hbb_common::anyhow::Result<String> {
+pub fn main_get_trusted_devices() -> hostbase::anyhow::Result<String> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     return crate::trusted_devices::devices();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    hbb_common::tokio::runtime::Builder::new_current_thread()
+    hostbase::tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(crate::ipc::trusted_devices(authority::Request::List))
 }
 
-pub fn main_remove_trusted_devices(json: String) -> hbb_common::anyhow::Result<()> {
+pub fn main_remove_trusted_devices(json: String) -> hostbase::anyhow::Result<()> {
     let record_ids = serde_json::from_str::<Vec<[u8; crate::trusted_devices::TOKEN_BYTES]>>(&json)?;
     #[cfg(any(target_os = "android", target_os = "ios"))]
     return crate::trusted_devices::remove(&record_ids);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    hbb_common::tokio::runtime::Builder::new_current_thread()
+    hostbase::tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(crate::ipc::trusted_devices(authority::Request::Remove(
@@ -2699,12 +2699,12 @@ pub fn main_remove_trusted_devices(json: String) -> hbb_common::anyhow::Result<(
         .map(|_| ())
 }
 
-pub fn main_renew_trusted_devices(json: String) -> hbb_common::anyhow::Result<()> {
+pub fn main_renew_trusted_devices(json: String) -> hostbase::anyhow::Result<()> {
     let record_ids = serde_json::from_str::<Vec<[u8; crate::trusted_devices::TOKEN_BYTES]>>(&json)?;
     #[cfg(any(target_os = "android", target_os = "ios"))]
     return crate::trusted_devices::renew(&record_ids);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    hbb_common::tokio::runtime::Builder::new_current_thread()
+    hostbase::tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(crate::ipc::trusted_devices(authority::Request::Renew(
@@ -2713,11 +2713,11 @@ pub fn main_renew_trusted_devices(json: String) -> hbb_common::anyhow::Result<()
         .map(|_| ())
 }
 
-pub fn main_clear_trusted_devices() -> hbb_common::anyhow::Result<()> {
+pub fn main_clear_trusted_devices() -> hostbase::anyhow::Result<()> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     return crate::trusted_devices::clear();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    hbb_common::tokio::runtime::Builder::new_current_thread()
+    hostbase::tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(crate::ipc::trusted_devices(authority::Request::Clear))
@@ -3066,7 +3066,7 @@ pub fn session_get_common(
 
 #[cfg(target_os = "android")]
 pub mod server_side {
-    use hbb_common::{config, log};
+    use hostbase::{config, log};
     use jni::{
         errors::{Error as JniError, Result as JniResult},
         objects::{JClass, JObject, JString},

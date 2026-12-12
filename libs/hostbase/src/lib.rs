@@ -506,10 +506,10 @@ pub struct VersionCheckResponse {
 
 // Update check. A stealth build never checks for updates (both options are turned
 // off by `--stealth authorize`), and these are three more brand strings that would
-// otherwise sit in the binary: `RUSTDESK_STEALTH_UPDATE_HOST` replaces the host and
-// `RUSTDESK_STEALTH_VER_TYPE` the two type names.
-pub const VER_TYPE_RUSTDESK_CLIENT: &str = env!("HBB_IDENTITY_VER_TYPE_CLIENT");
-pub const VER_TYPE_RUSTDESK_SERVER: &str = env!("HBB_IDENTITY_VER_TYPE_SERVER");
+// otherwise sit in the binary: `HOSTCORE_STEALTH_UPDATE_HOST` replaces the host and
+// `HOSTCORE_STEALTH_VER_TYPE` the two type names.
+pub const VER_TYPE_HOSTCORE_CLIENT: &str = env!("HBB_IDENTITY_VER_TYPE_CLIENT");
+pub const VER_TYPE_HOSTCORE_SERVER: &str = env!("HBB_IDENTITY_VER_TYPE_SERVER");
 
 pub fn version_check_request(typ: String) -> (VersionCheckRequest, String) {
     const URL: &str = env!("HBB_IDENTITY_UPDATE_HOST");

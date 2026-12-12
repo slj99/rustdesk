@@ -1,4 +1,4 @@
-use hbb_common::ResultType;
+use hostbase::ResultType;
 use osascript;
 use serde_derive::{Deserialize, Serialize};
 

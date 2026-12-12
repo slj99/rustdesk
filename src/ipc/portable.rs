@@ -3,7 +3,7 @@ use crate::{
     platform::windows::get_current_process_session_id,
     portable_service::SHMEM_NAME,
 };
-use hbb_common::{anyhow::Context, bail, ResultType};
+use hostbase::{anyhow::Context, bail, ResultType};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows::{
     core::PWSTR,
@@ -32,7 +32,7 @@ fn creation_time(process: HANDLE) -> ResultType<u64> {
 pub(crate) fn new_shmem_name() -> ResultType<String> {
     let pid = std::process::id();
     let created = creation_time(unsafe { GetCurrentProcess() })?;
-    let nonce = hbb_common::rand::random::<u32>();
+    let nonce = hostbase::rand::random::<u32>();
     Ok(format!("{SHMEM_NAME}_{pid}_{created:016x}_{nonce:08x}"))
 }
 
@@ -114,7 +114,7 @@ async fn connect_to_launcher(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hbb_common::tokio::{self, io::AsyncReadExt, time::timeout};
+    use hostbase::tokio::{self, io::AsyncReadExt, time::timeout};
     use parity_tokio_ipc::Endpoint;
     use std::{io::ErrorKind, time::Duration};
 

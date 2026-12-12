@@ -1,5 +1,5 @@
 use super::{source::Source, XkbKeymap, DEFAULT_GROUP};
-use hbb_common::{anyhow::anyhow, bail, libc, libloading::Library, ResultType};
+use hostbase::{anyhow::anyhow, bail, libc, libloading::Library, ResultType};
 use std::{
     ffi::{c_void, CStr, CString},
     ptr::NonNull,

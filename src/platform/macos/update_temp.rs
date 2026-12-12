@@ -1,5 +1,5 @@
 use super::ResultType;
-use hbb_common::{bail, log};
+use hostbase::{bail, log};
 use std::{
     io::{self, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -17,23 +17,23 @@ fn get_update_temp_dir() -> PathBuf {
 }
 
 fn new_update_temp_dir() -> PathBuf {
-    let euid = unsafe { hbb_common::libc::geteuid() };
+    let euid = unsafe { hostbase::libc::geteuid() };
     Path::new("/tmp").join(format!(
-        ".rustdeskupdate-{}-{}-{}",
+        ".hostcoreupdate-{}-{}-{}",
         euid,
         std::process::id(),
-        hbb_common::rand::random::<u64>()
+        hostbase::rand::random::<u64>()
     ))
 }
 
 fn legacy_update_temp_dir() -> PathBuf {
-    let euid = unsafe { hbb_common::libc::geteuid() };
-    Path::new("/tmp").join(format!(".rustdeskupdate-{}", euid))
+    let euid = unsafe { hostbase::libc::geteuid() };
+    Path::new("/tmp").join(format!(".hostcoreupdate-{}", euid))
 }
 
 fn stale_update_temp_dir_prefix() -> String {
-    let euid = unsafe { hbb_common::libc::geteuid() };
-    format!(".rustdeskupdate-{}-", euid)
+    let euid = unsafe { hostbase::libc::geteuid() };
+    format!(".hostcoreupdate-{}-", euid)
 }
 
 fn is_stale_update_temp_dir_name(name: &str) -> bool {
@@ -83,7 +83,7 @@ pub(super) fn create_update_temp_dmg_file() -> ResultType<(std::fs::File, PathBu
             "{}-{}-{}.dmg",
             crate::get_app_name(),
             std::process::id(),
-            hbb_common::rand::random::<u64>()
+            hostbase::rand::random::<u64>()
         ));
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -116,7 +116,7 @@ fn remove_stale_update_temp_dirs() {
 
     let current_update_temp_dir = get_update_temp_dir();
     let legacy_update_temp_dir = legacy_update_temp_dir();
-    let euid = unsafe { hbb_common::libc::geteuid() };
+    let euid = unsafe { hostbase::libc::geteuid() };
     let Ok(entries) = std::fs::read_dir("/tmp") else {
         return;
     };
@@ -156,7 +156,7 @@ fn remove_temp_update_dir(path: &Path) {
         Ok(()) => {}
         Err(err)
             if err.kind() == io::ErrorKind::NotFound
-                || err.raw_os_error() == Some(hbb_common::libc::ENOTDIR) => {}
+                || err.raw_os_error() == Some(hostbase::libc::ENOTDIR) => {}
         Err(err) => {
             log::warn!(
                 "Failed to remove update temp dir {}: {}",
@@ -174,7 +174,7 @@ pub(super) fn copy_dmg_to_update_temp_file(dmg_path: &str) -> ResultType<PathBuf
     }
     let mut source_file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(hbb_common::libc::O_NOFOLLOW | hbb_common::libc::O_NONBLOCK)
+        .custom_flags(hostbase::libc::O_NOFOLLOW | hostbase::libc::O_NONBLOCK)
         .open(dmg_path)?;
     if !source_file.metadata()?.is_file() {
         bail!("Update DMG path is not a regular file: {}", dmg_path);
@@ -192,9 +192,9 @@ mod tests {
     #[test]
     fn temp_dir_cleanup_does_not_follow_symlink() {
         let test_dir = std::env::temp_dir().join(format!(
-            "rustdesk-macos-cleanup-symlink-test-{}-{}",
+            "hostcore-macos-cleanup-symlink-test-{}-{}",
             std::process::id(),
-            hbb_common::rand::random::<u64>()
+            hostbase::rand::random::<u64>()
         ));
         let target_dir = test_dir.join("target");
         let link_path = test_dir.join("link");
@@ -213,9 +213,9 @@ mod tests {
     #[test]
     fn update_temp_dir_rejects_symlink() {
         let test_dir = std::env::temp_dir().join(format!(
-            "rustdesk-macos-temp-dir-symlink-test-{}-{}",
+            "hostcore-macos-temp-dir-symlink-test-{}-{}",
             std::process::id(),
-            hbb_common::rand::random::<u64>()
+            hostbase::rand::random::<u64>()
         ));
         let target_dir = test_dir.join("target");
         let link_path = test_dir.join("link");

@@ -243,7 +243,7 @@ pub mod unix_file_clip {
         get_local_format, serv_files, FILECONTENTS_FORMAT_ID, FILECONTENTS_FORMAT_NAME,
         FILEDESCRIPTORW_FORMAT_NAME, FILEDESCRIPTOR_FORMAT_ID,
     };
-    use hbb_common::log;
+    use hostbase::log;
     use std::sync::{Arc, Mutex};
 
     lazy_static::lazy_static! {
@@ -390,7 +390,7 @@ pub mod unix_file_clip {
                 .map(|res| match res {
                     Ok(data) => clip_2_msg(data),
                     Err(e) => {
-                        hbb_common::throttled_log!(
+                        hostbase::throttled_log!(
                             std::time::Duration::from_secs(5),
                             error,
                             "failed to read file contents: {:?}",

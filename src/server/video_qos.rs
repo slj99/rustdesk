@@ -446,7 +446,7 @@ impl VideoQoS {
             }
         };
 
-        let quality = Some((hbb_common::get_time(), convert_quality(image_quality)));
+        let quality = Some((hostbase::get_time(), convert_quality(image_quality)));
         if let Some(user) = self.users.get_mut(&id) {
             user.quality = quality;
             // update ratio directly
@@ -573,7 +573,7 @@ impl VideoQoS {
             let base = user.delay.rtt_calculator.get_rtt().unwrap_or_default();
             log::trace!(
                 "qos_trace t={} id={id} delay={delay} base={base} excess={} avg={avg_delay} bad={} good={} braked={braked} fps={fps} ratio={:.3} reduce_bitrate={reduce_bitrate}",
-                hbb_common::get_time(),
+                hostbase::get_time(),
                 delay.saturating_sub(base),
                 user.delay.consecutive_bad_samples,
                 user.delay.good_samples,
@@ -627,7 +627,7 @@ impl VideoQoS {
         user.delay.fps = Some(fps);
         log::trace!(
             "qos_trace t={} id={id} timeout={elapsed} fps={fps}",
-            hbb_common::get_time()
+            hostbase::get_time()
         );
         self.adjust_fps();
     }

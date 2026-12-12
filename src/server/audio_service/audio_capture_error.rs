@@ -18,15 +18,15 @@ impl CaptureErrorHandler {
             // ScreenCaptureKit can stop capture while the remote session stays open.
             // The observed -3821 error does not identify its underlying trigger.
             // https://developer.apple.com/documentation/screencapturekit/scstreamdelegate/stream(_:didstopwitherror:)
-            hbb_common::log::error!("Audio capture stream interrupted: {error}");
+            hostbase::log::error!("Audio capture stream interrupted: {error}");
             self.interrupted.store(true, Ordering::Relaxed);
         } else {
             // Keep frequent sample-buffer errors at the existing trace level.
-            hbb_common::log::trace!("an error occurred on stream: {error}");
+            hostbase::log::trace!("an error occurred on stream: {error}");
         }
     }
 
-    pub(super) fn process_frame(&self, process: impl FnOnce() -> hbb_common::ResultType<()>) {
+    pub(super) fn process_frame(&self, process: impl FnOnce() -> hostbase::ResultType<()>) {
         // Defensive recovery: persistent processing failures with valid capture input
         // have not been reproduced. Stop using a failed processor until stream replacement.
         if self.needs_restart() {
@@ -34,7 +34,7 @@ impl CaptureErrorHandler {
         }
         if let Err(error) = process() {
             self.interrupted.store(true, Ordering::Relaxed);
-            hbb_common::log::error!(
+            hostbase::log::error!(
                 "Failed to process captured audio frame; requesting stream restart: {error:#}"
             );
         }

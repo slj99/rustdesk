@@ -20,7 +20,7 @@
 //! - User token and SID handling
 //! - Helper process launching
 
-use hbb_common::{
+use hostbase::{
     anyhow::{anyhow, Context, Result},
     log,
 };

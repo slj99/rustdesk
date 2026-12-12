@@ -3,7 +3,7 @@
     windows_subsystem = "windows"
 )]
 
-use librustdesk::*;
+use hostcore::*;
 
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 fn main() {
@@ -35,7 +35,7 @@ fn main() -> std::process::ExitCode {
         }
         Some(crate::core_main::CoreMainAction::ExitFailure(err)) => {
             eprintln!("Command failed: {err}");
-            hbb_common::log::error!("Command failed: {err}");
+            hostbase::log::error!("Command failed: {err}");
             std::process::ExitCode::FAILURE
         }
         None => std::process::ExitCode::SUCCESS,

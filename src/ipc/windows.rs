@@ -1,5 +1,5 @@
 use crate::platform::windows as platform;
-use hbb_common::{anyhow::Context, bail, config, tokio::time::sleep, ResultType};
+use hostbase::{anyhow::Context, bail, config, tokio::time::sleep, ResultType};
 use parity_tokio_ipc::{ConnectionClient, SecurityAttributes};
 use std::{
     ffi::c_void,
@@ -97,7 +97,7 @@ pub(super) async fn connect(path: &str, postfix: &str) -> ResultType<ConnectionC
     };
     // The UI can own the main pipe while an installed service is unavailable.
     if let Err(error) = ensure_server(&client, config::is_service_ipc_postfix(postfix)) {
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             AUTH_LOG_INTERVAL,
             warn,
             "Rejected untrusted Windows IPC server at '{}': {}",

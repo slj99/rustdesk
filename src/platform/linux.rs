@@ -13,7 +13,7 @@ pub fn dispatch_wayland_display_probe() {
         wayland_display_probe_child_main();
     }
 }
-use hbb_common::{
+use hostbase::{
     allow_err,
     anyhow::anyhow,
     bail,
@@ -121,7 +121,7 @@ lazy_static::lazy_static! {
             log::warn!("Not running as root, SUDO_E_PRESERVES_ENV check skipped");
             false
         } else {
-            let key = format!("__RUSTDESK_SUDO_E_TEST_{}", std::process::id());
+            let key = format!("__HOSTCORE_SUDO_E_TEST_{}", std::process::id());
             let val = "1";
             let expected = format!("{key}={val}");
             Command::new("sudo")
@@ -297,7 +297,7 @@ thread_local! {
 }
 
 pub fn right_alt_is_level3_shift() -> ResultType<bool> {
-    use hbb_common::x11::{keysym, xlib};
+    use hostbase::x11::{keysym, xlib};
     const XKB_USE_CORE_KBD: c_uint = 0x0100;
     // A fresh connection avoids Xlib's stale keymap cache after a layout switch.
     // This query runs only for a matched chord with physical Right Alt held.
@@ -414,7 +414,7 @@ pub fn is_login_screen_wayland() -> bool {
 /// does, so the login gate does not refuse a greeter the service serves over X11.
 #[cfg(feature = "drm")]
 fn is_wayland_tty_greeter(sid: &str, uid: &str) -> bool {
-    std::env::var("RUSTDESK_FORCED_DISPLAY_SERVER").as_deref() != Ok(DISPLAY_SERVER_X11)
+    std::env::var("HOSTCORE_FORCED_DISPLAY_SERVER").as_deref() != Ok(DISPLAY_SERVER_X11)
         && has_wayland_socket(uid)
         && is_tty_greeter_session(sid)
 }
@@ -434,7 +434,7 @@ fn is_tty_greeter_session(sid: &str) -> bool {
         Ok(output) => output.status.to_string(),
         Err(err) => err.to_string(),
     };
-    hbb_common::throttled_log!(
+    hostbase::throttled_log!(
         Duration::from_secs(60),
         info,
         "loginctl show-session {sid} failed ({failure}); not taken for a greetd greeter"
@@ -464,7 +464,7 @@ fn dir_has_wayland_socket(dir: &Path) -> bool {
         // Expected until logind has created the runtime directory.
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return false,
         Err(err) => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 Duration::from_secs(60),
                 info,
                 "Could not read {}: {err}; not taken for a greetd greeter",
@@ -493,7 +493,7 @@ mod tty_greeter_tests {
         assert!(!is_tty_greeter_props("Type=tty\nClass=user\n"));
         assert!(!is_tty_greeter_props("Type=wayland\nClass=greeter\n"));
 
-        let dir = std::env::temp_dir().join(format!("rustdesk-tty-greeter-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hostcore-tty-greeter-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("wayland-1.lock"), b"").unwrap();
@@ -510,7 +510,7 @@ mod tty_greeter_tests {
 /// The root service sets this for a greeter `--server`: that process reads the greeter account's
 /// config, which has not synced from root yet when `IS_X11` is computed.
 #[cfg(feature = "drm")]
-pub(crate) const ENV_DRM_CAPTURE: &str = "RUSTDESK_DRM_CAPTURE";
+pub(crate) const ENV_DRM_CAPTURE: &str = "HOSTCORE_DRM_CAPTURE";
 
 /// DRM capture is compiled in and `allow-drm-capture` is on. While it is off, the drm paths in
 /// this crate run as a build without it. The Wayland enumeration in `base` and `scrap` does not
@@ -529,13 +529,13 @@ pub fn drm_capture_enabled() -> bool {
     }
 }
 
-/// An explicit `RUSTDESK_FORCED_DISPLAY_SERVER` is an operator override, and the root service
+/// An explicit `HOSTCORE_FORCED_DISPLAY_SERVER` is an operator override, and the root service
 /// forwards it to the per-user server on purpose: the greeter correction may only fix an
 /// AUTO-detected answer, never argue with the operator — a half-applied override would leave
 /// `get_display_server()` and the DRM routing gates disagreeing with each other.
 #[cfg(feature = "drm")]
 pub(crate) fn display_server_forced() -> bool {
-    std::env::var("RUSTDESK_FORCED_DISPLAY_SERVER").is_ok()
+    std::env::var("HOSTCORE_FORCED_DISPLAY_SERVER").is_ok()
 }
 
 /// X11 as far as the DRM path is concerned: a Wayland greeter is not, unless the operator
@@ -1122,11 +1122,11 @@ fn try_start_server_(desktop: Option<&Desktop>) -> ResultType<Option<Child>> {
                 envs.push(("DBUS_SESSION_BUS_ADDRESS", desktop.dbus.clone()));
             }
             if let Ok(forced_display_server) =
-                std::env::var("RUSTDESK_FORCED_DISPLAY_SERVER")
+                std::env::var("HOSTCORE_FORCED_DISPLAY_SERVER")
             {
                 if !forced_display_server.is_empty() {
                     envs.push((
-                        "RUSTDESK_FORCED_DISPLAY_SERVER",
+                        "HOSTCORE_FORCED_DISPLAY_SERVER",
                         forced_display_server,
                     ));
                 }
@@ -1318,7 +1318,7 @@ fn is_system_preparing_for_sleep() -> bool {
     });
     match preparing {
         Ok(true) => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 Duration::from_secs(60),
                 info,
                 "system is preparing for sleep; --server starts after wake"
@@ -1327,7 +1327,7 @@ fn is_system_preparing_for_sleep() -> bool {
         }
         Ok(false) => false,
         Err(err) => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 Duration::from_secs(600),
                 warn,
                 "failed to read logind PreparingForSleep: {err}"
@@ -1347,7 +1347,7 @@ fn force_stop_server() {
 pub fn start_os_service() {
     check_if_stop_service();
     stop_rustdesk_servers();
-    let forced_display_server = std::env::var("RUSTDESK_FORCED_DISPLAY_SERVER")
+    let forced_display_server = std::env::var("HOSTCORE_FORCED_DISPLAY_SERVER")
         .ok()
         .filter(|value| !value.is_empty());
     let (uinput_fallback, mut uinput_changes) = uinput_session::watch_seat();
@@ -1565,7 +1565,7 @@ impl DrmCaptureSwitch {
 #[cfg(feature = "drm")]
 pub async fn sync_drm_capture_to_service(was_on: bool) {
     use crate::ipc::{connect_root_service, Data};
-    use hbb_common::config::Config2;
+    use hostbase::config::Config2;
     if !is_root() || drm_capture_enabled() == was_on {
         return;
     }
@@ -1773,7 +1773,7 @@ pub fn is_locked() -> bool {
     let values = get_values_of_seat0(&[0]);
     // Though the values can't be empty, we still add check here for safety.
     // Because we cannot guarantee whether the internal implementation will change in the future.
-    // https://github.com/rustdesk/hbb_common/blob/ebb4d4a48cf7ed6ca62e93f8ed124065c6408536/src/platform/linux.rs#L119
+    // https://github.com/rustdesk/hostbase/blob/ebb4d4a48cf7ed6ca62e93f8ed124065c6408536/src/platform/linux.rs#L119
     if values.is_empty() {
         log::debug!("Failed to check is locked, values vector is empty.");
         return false;
@@ -1890,7 +1890,7 @@ fn get_default_pa_monitor() -> Option<String> {
     const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
     let mut handler = SinkController::create()
         .map_err(|err| {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 LOG_INTERVAL,
                 warn,
                 "Failed to create SinkController: {:?}",
@@ -1901,7 +1901,7 @@ fn get_default_pa_monitor() -> Option<String> {
     let sink = handler
         .get_server_info()
         .map_err(|err| {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 LOG_INTERVAL,
                 warn,
                 "Failed to get the PulseAudio server info: {:?}",
@@ -1913,7 +1913,7 @@ fn get_default_pa_monitor() -> Option<String> {
     handler
         .get_device_by_name(&sink)
         .map_err(|err| {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 LOG_INTERVAL,
                 warn,
                 "Failed to get the default sink {}: {:?}",
@@ -2258,7 +2258,7 @@ pub fn elevate(args: Vec<&str>) -> ResultType<bool> {
             Ok(res)
         }
         None => {
-            hbb_common::bail!("Failed to get current exe as str");
+            hostbase::bail!("Failed to get current exe as str");
         }
     }
 }
@@ -2584,7 +2584,7 @@ mod desktop {
         fn adopt_wayland_tty_greeter(&mut self) {
             if self.tty_greeter
                 && !self.is_wayland()
-                && std::env::var("RUSTDESK_FORCED_DISPLAY_SERVER").as_deref()
+                && std::env::var("HOSTCORE_FORCED_DISPLAY_SERVER").as_deref()
                     != Ok(DISPLAY_SERVER_X11)
                 && super::has_wayland_socket(&self.uid)
             {
@@ -2735,7 +2735,7 @@ mod desktop {
                 // left in place: a non-empty display here suppresses every fallback below, both
                 // `get_display_by_user` and the `:0` default, so anything not local must not pass.
                 let display = Self::get_display_from_session(&self.sid)
-                    .replace(&hbb_common::whoami::hostname(), "");
+                    .replace(&hostbase::whoami::hostname(), "");
                 if display.strip_prefix(':').map_or(false, |number| {
                     number.starts_with(|c: char| c.is_ascii_digit())
                 }) {
@@ -2750,7 +2750,7 @@ mod desktop {
             }
             self.display = self
                 .display
-                .replace(&hbb_common::whoami::hostname(), "")
+                .replace(&hostbase::whoami::hostname(), "")
                 .replace("localhost", "");
         }
 
@@ -3018,7 +3018,7 @@ mod desktop {
     mod tests {
         use super::*;
         use crate::server::uinput::session::Seat;
-        use hbb_common::tokio::sync::watch;
+        use hostbase::tokio::sync::watch;
 
         #[test]
         fn wayland_server_restarts_once_when_its_input_is_ready_again() {
@@ -3467,7 +3467,7 @@ pub fn is_x11() -> bool {
 fn get_shortcuts_inhibitor_app_id() -> String {
     if is_flatpak() {
         // In Flatpak, FLATPAK_ID is set automatically by the runtime to the app ID
-        // (e.g., "com.rustdesk.RustDesk"). This is the most reliable source.
+        // (e.g., "com.carriez.RustDesk"). This is the most reliable source.
         // Fall back to constructing from app name if not available.
         match std::env::var("FLATPAK_ID") {
             Ok(id) if !id.is_empty() => format!("{}.desktop", id),

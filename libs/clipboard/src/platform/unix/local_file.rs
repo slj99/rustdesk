@@ -9,7 +9,7 @@ use crate::{
     },
     CliprdrError,
 };
-use hbb_common::{
+use hostbase::{
     bytes::{BufMut, BytesMut},
     log,
 };
@@ -326,7 +326,7 @@ mod file_list_test {
         time::{Duration, SystemTime},
     };
 
-    use hbb_common::bytes::{BufMut, BytesMut};
+    use hostbase::bytes::{BufMut, BytesMut};
 
     use crate::{platform::unix::filetype::FileDescription, CliprdrError};
 
