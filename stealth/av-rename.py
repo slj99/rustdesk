@@ -158,7 +158,14 @@ RULES = [
     #     protobuf classes the android input service imports, so rust, gradle and
     #     kotlin all name it and all have to agree.
     (r"\bhbb\b(?=\s*;)", "wire", EVERY),           # `package hbb;` in the .proto files
-    (r"\bhbb\.MessageOuterClass\b", "wire.MessageOuterClass", FLUTTER),
+    # ... and everything that *names* those generated classes. Kotlin imports them by
+    # package (`import hbb.MessageOuterClass.KeyEvent`, `import hbb.KeyEventConverter`),
+    # so a missed import is not cosmetic: the android apk leg died on it
+    # (`InputService.kt:37:8 Unresolved reference 'hbb'` + `:473:18 Unresolved reference
+    # 'KeyEventConverter'`, measured 2026-12-13). `KeyEventConverter` itself is ours
+    # (KeyboardKeyEventMapper.kt), and its `package hbb;` line *was* renamed, so only the
+    # import was left dangling -- a partial rename, not a missing one.
+    (r"\bhbb\.([A-Za-z])", r"wire.\1", FLUTTER),
 
     # 12. identifiers that carry the brand inside flutter/kotlin. Dart keeps
     #     member names as runtime strings (its type/member tables are part of

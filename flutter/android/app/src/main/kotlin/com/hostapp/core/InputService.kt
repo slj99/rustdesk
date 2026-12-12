@@ -34,7 +34,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import wire.MessageOuterClass.KeyEvent
 import wire.MessageOuterClass.KeyboardMode
-import hbb.KeyEventConverter
+import wire.KeyEventConverter
 import ffi.FFI
 
 // const val BUTTON_UP = 2

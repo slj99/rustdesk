@@ -150,7 +150,9 @@ def main() -> int:
         else:
             print("ok    %-46s %s" % (rel, out.strip()[:72]))
     print("cases = %d, failures = %d" % (len(CASES), bad))
-    return 1 if bad or check_scrub() else 0
+    scrub_bad = check_scrub() + check_zip_mode()
+    rename_bad = check_rename()
+    return 1 if bad or scrub_bad or rename_bad else 0
 
 
 def check_scrub() -> int:
@@ -180,6 +182,12 @@ def check_scrub() -> int:
         b'"hintText: 21118"',
         b'then reinstall RustDesk with the cert option',
         b'/home/runner/work/rustdesk/rustdesk/flutter/build/windows/x64/runner/Release',
+        # the android form: the `cc` crate's compile line for C it built itself, which
+        # --remap-path-prefix never saw. Measured 2026-12-13 in the staged libhostcore.so
+        # of the arm64 apk leg, where dropping only the drive anchor left a hit because
+        # the gate also matches the bare `\.cargo[\\/](registry|git)` form.
+        b'/u\\Users\\hiim\\.cargo\\git\\checkouts\\kcp-sys-622816118607a879\\938eda3\\kcp\\ikcp.c',
+        b'C:\\Users\\hiim\\.cargo\\registry\\src\\index.crates.io-6f17d22bba15001f\\brotli-3.4.0',
     ]
     m._PAIRS_CACHE = pairs
     # the pattern table comes from build/av-gate.ps1; without it the loop below would
@@ -204,6 +212,122 @@ def check_scrub() -> int:
     if bad == 0:
         print("ok    %-46s %d pairs, %d samples clean"
               % ("stealth/av-scrub.py", len(pairs), len(samples)))
+    return bad
+
+
+def check_zip_mode() -> int:
+    """The --zip path of av-scrub.py: rewrite an entry without breaking the archive.
+
+    This is how the apk's `lib/arm64-v8a/libapp.so` gets cleaned (flutter builds that blob
+    itself, so it is not in jniLibs). Two things can go wrong and neither shows up as a
+    rename mistake: the entry stops decompressing, or an entry that needed no change is
+    dropped/renamed by the archive rewrite.
+    """
+    import tempfile
+    import zipfile
+    spec = importlib.util.spec_from_file_location("av_scrub2", os.path.join(HERE, "av-scrub.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    pairs = m.pairs(os.path.dirname(HERE))
+    pairs.sort(key=lambda p: -len(p[0]))
+    m._PAIRS_CACHE = pairs
+
+    bad = 0
+    d = tempfile.mkdtemp(prefix="av-scrub-zip-")
+    path = os.path.join(d, "test.apk")
+    dirty = b'set your rustdesk server to E:/work/rustdesk and port 21118'
+    clean = b'a library that carries no brand word at all'
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("lib/arm64-v8a/libapp.so", dirty)
+        z.writestr("classes.dex", clean)
+        z.writestr("META-INF/MANIFEST.MF", b'Manifest-Version: 1.0\r\n')
+    total, left = m.scrub_zip(path, True, False, os.path.dirname(HERE))
+    if total == 0:
+        print("FAIL  av-scrub --zip changed nothing inside the archive")
+        bad += 1
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        if sorted(names) != sorted(["lib/arm64-v8a/libapp.so", "classes.dex",
+                                    "META-INF/MANIFEST.MF"]):
+            print("FAIL  av-scrub --zip lost or renamed entries: %s" % names)
+            bad += 1
+        try:
+            got = z.read("lib/arm64-v8a/libapp.so")
+        except Exception as e:                     # a bad CRC raises here
+            print("FAIL  av-scrub --zip broke the entry: %s" % e)
+            bad += 1
+            got = b""
+        if len(got) != len(dirty):
+            print("FAIL  av-scrub --zip changed the entry length")
+            bad += 1
+        for w in (b"rustdesk", b"E:/work/rustdesk", b"21118"):
+            if w in got:
+                print("FAIL  av-scrub --zip left %r in the entry" % w)
+                bad += 1
+        if z.read("classes.dex") != clean:
+            print("FAIL  av-scrub --zip touched an entry that matched no rule")
+            bad += 1
+    # second run must be a no-op: the builder re-scrubs archives it has scrubbed before
+    total2, _ = m.scrub_zip(path, True, False, os.path.dirname(HERE))
+    if total2:
+        print("FAIL  av-scrub --zip is not idempotent (%d replacements on the 2nd run)"
+              % total2)
+        bad += 1
+    if bad == 0:
+        print("ok    %-46s archive entries rewritten in place"
+              % "stealth/av-scrub.py --zip")
+    return bad
+
+
+# --- the structural rename tool (stealth/av-rename.py) ----------------------------------
+# Same idea as CASES above, for the other half of the rename: a rule that misses one
+# spelling is not cosmetic here, it breaks a build or leaves a symbol in the product.
+# The first case is the regression from 2026-12-13: the android apk leg died with
+#   e: InputService.kt:37:8 Unresolved reference 'hbb'.
+#   e: InputService.kt:473:18 Unresolved reference 'KeyEventConverter'.
+# because `package hbb;` in KeyboardKeyEventMapper.kt had been renamed while the *import*
+# in the other file had not, and nothing else in the tree referenced that package.
+RENAME_CASES = [
+    ("flutter/android/app/src/main/kotlin/com/hostapp/core/InputService.kt",
+     "import hbb.KeyEventConverter", "import wire.KeyEventConverter", "hbb."),
+    ("flutter/android/app/src/main/kotlin/com/hostapp/core/InputService.kt",
+     "import hbb.MessageOuterClass.KeyEvent", "import wire.MessageOuterClass.KeyEvent",
+     "hbb."),
+    ("libs/hostbase/src/rendezvous.proto", "package hbb;", "package wire;", "package hbb;"),
+    # a missed dart package name is a runtime string in libapp.so (the vm keeps
+    # `package:<name>/<file>` URIs), so it has to be renamed too
+    ("flutter/lib/models/model.dart",
+     "import 'package:flutter_hbb/common.dart';", "package:hostcore_app/common.dart",
+     "flutter_hbb"),
+]
+
+
+def check_rename() -> int:
+    spec = importlib.util.spec_from_file_location("av_rename", os.path.join(HERE,
+                                                                            "av-rename.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    bad = 0
+    for rel, src, must, must_not in RENAME_CASES:
+        if not rel.endswith(m.CODE_EXT):
+            print("FAIL  rename case %s is outside CODE_EXT" % rel)
+            bad += 1
+            continue
+        out = src
+        for pattern, repl, scopes in m.RULES:
+            if rel.startswith(scopes):
+                out = re.sub(pattern, repl, out)
+        problems = []
+        if must not in out:
+            problems.append("missing %r" % must)
+        if must_not and must_not in out:
+            problems.append("still has %r" % must_not)
+        if problems:
+            bad += 1
+            print("FAIL  av-rename %s\n      in : %s\n      out: %s\n      %s"
+                  % (rel, src, out, "; ".join(problems)))
+        else:
+            print("ok    %-46s %s" % ("av-rename: " + rel.rsplit("/", 1)[-1], out))
     return bad
 
 

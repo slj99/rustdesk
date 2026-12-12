@@ -72,6 +72,11 @@ on:
         required: false
         default: "com.deskrelay"
         type: string
+      stealth-app-id:
+        description: "Identity: desktop/android app id (HOSTCORE_STEALTH_APP_ID). Keep it consistent with stealth-org: flutter/{linux,macos}/CMakeLists.txt falls back to `com.carriez.rustdesk` when this is empty, which is a banned string in the product."
+        required: false
+        default: "com.deskrelay.deskrelay"
+        type: string
       stealth-port-base:
         description: "Identity: first of the four hbbs/hbbr ports; relay = +1, websockets = +2/+3 (HOSTCORE_STEALTH_PORT_BASE). Empty = keep upstream 21116-21119."
         required: false
@@ -146,6 +151,10 @@ env:
   # window titles, the uni-link scheme and the port block.
   HOSTCORE_STEALTH_APP_NAME: ${{ inputs.stealth-app }}
   HOSTCORE_STEALTH_ORG: ${{ inputs.stealth-org }}
+  # Not derivable from the two above inside a workflow expression, and the desktop legs read
+  # it directly: flutter/linux/CMakeLists.txt:13 uses it for APPLICATION_ID and falls back to
+  # `com.carriez.rustdesk` when it is empty, which the artifact gate counts as a brand hit.
+  HOSTCORE_STEALTH_APP_ID: ${{ inputs.stealth-app-id }}
   HOSTCORE_STEALTH_PORT_BASE: ${{ inputs.stealth-port-base }}
   # For these two, "empty" is a setting rather than "not set": no help links, no
   # update-check names. An Actions variable cannot be exported empty, so the `none`
@@ -398,6 +407,23 @@ jobs:
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
           if (-not (Test-Path ./flutter/build/windows/x64/runner/Release/hostcore.exe)) { throw "no windows build output" }
           Move-Item ./flutter/build/windows/x64/runner/Release ./rustdesk
+
+      - name: Scrub the built binaries
+        # Some banned strings are not in any source file, they are baked into blobs we do not
+        # compile ourselves: a flutter plugin built from a git checkout keeps its own
+        # compile-time paths, `flutter_custom_cursor_plugin.dll` keeps the upstream author's
+        # home directory, and `data\app.so` (the dart AOT snapshot) keeps the checkout path of
+        # the generated plugin registrant plus a `21118` placeholder. `--remap-path-prefix`
+        # (the step above) only reaches rustc's own output.
+        # Every replacement is the same byte length, so no PE offset or dart string length
+        # prefix moves. It has to run here, on the loose files: the zip and the brotli payload
+        # of the single file are built from this directory by the two Pack steps below, and a
+        # compressed payload cannot be rewritten afterwards.
+        # Measured locally 2026-12-12/13 with the same identity: 4 files / 7 replacements, and
+        # the artifact gate then reports 0 hits for all three windows artifact forms.
+        # `--check` re-scans with build/av-gate.ps1's pattern table; that table lives under
+        # build/, which is not tracked, so on CI it warns and skips the re-scan.
+        run: python3 stealth/av-scrub.py --apply --check --dir ./rustdesk --tree .
 
       - name: Smoke test the CLI the deploy scripts use
         # The flutter runner exits on its own once core_main() has handled a CLI command
@@ -661,20 +687,42 @@ jobs:
           echo "cargo features: $FEATURES"
           cargo build --locked --lib --release --features "$FEATURES"
 
+      - name: Build the flutter bundle
+        env:
+          DEB_ARCH: amd64
+        # build_flutter_deb() does two things in one call: `flutter build linux --release`
+        # (the bundle) and `dpkg-deb -b` (the deb). The deb is packed from a copy of the
+        # bundle, so it has to be built *after* the scrub step below, otherwise the installed
+        # binaries keep the strings the scrub was there to remove.
+        run: python3 ./build.py --flutter --skip-cargo
+
+      - name: Scrub the built binaries
+        # Same tool, same reason as the windows leg: strings baked into blobs this repository
+        # does not compile (flutter plugin paths, the dart registrant's source URI, the
+        # `21118` placeholder), all length-preserving so no ELF offset moves.
+        run: |
+          python3 stealth/av-scrub.py --apply --check --tree . \
+            --dir ./flutter/build/linux/x64/release/bundle
+
       - name: Package deb
         env:
           DEB_ARCH: amd64
+        # `--package <folder>` is upstream's own packaging half (build_deb_from_folder): it
+        # stages the scrubbed bundle, builds and stages libdrmtap, regenerates DEBIAN/control
+        # and the md5sums, and runs dpkg-deb. Running it after the scrub is what keeps the
+        # deb and the tar bundle byte-identical apart from the container.
         run: |
-          python3 ./build.py --flutter --skip-cargo
+          python3 ./build.py --package flutter/build/linux/x64/release/bundle
           mv rustdesk-${{ env.VERSION }}.deb stealth-${{ env.VARIANT }}-${{ env.VERSION }}-linux-x86_64.deb
 
       - name: Smoke test the CLI the deploy scripts use
         # The bundle binary is what the deb installs, so prove the freshly linked
         # libhostcore.so answers the CLI stealth/deploy-windows.ps1 and deploy-linux.sh use.
+        # The name follows set(BINARY_NAME "hostcore") in flutter/linux/CMakeLists.txt.
         timeout-minutes: 3
         run: |
           set +e
-          ./flutter/build/linux/x64/release/bundle/rustdesk --stealth status > stealth-status.txt 2>&1
+          ./flutter/build/linux/x64/release/bundle/hostcore --stealth status > stealth-status.txt 2>&1
           code=$?
           set -e
           cat stealth-status.txt
@@ -892,6 +940,17 @@ jobs:
         # `--screencapturekit` + the 3.44 leg if you want ScreenCaptureKit audio.
         run: python3 ./build.py --flutter --hwcodec --unix-file-copy-paste
 
+      - name: Scrub the built binaries
+        # Same tool and reason as the windows leg, over the .app bundle: the plugin dylibs
+        # under Contents/Frameworks keep the compile-time paths of the checkouts they were
+        # built from, and Contents/MacOS/<name> (an extension-less Mach-O, hence the names in
+        # SCRUB_NAMELESS) carries the APPLICATION_ID string from the CMake configure step.
+        # Runs before the dmg is created, so the container holds the scrubbed binaries; the
+        # rewrite is length preserving, so no Mach-O section or offset moves.
+        run: |
+          python3 stealth/av-scrub.py --apply --check --tree . \
+            --dir ./flutter/build/macos/Build/Products/Release/RustDesk.app
+
       - name: Create unsigned dmg
         run: |
           CREATE_DMG="$(command -v create-dmg)"
@@ -1104,6 +1163,18 @@ jobs:
              "$jni/"
           ls -l "$jni"
 
+      - name: Scrub the staged native libraries
+        # `--remap-path-prefix` only covers what rustc records. Crates that compile C through
+        # the `cc` crate bake their own compile line into the object file, and it survives into
+        # DWARF: the staged libhostcore.so measured 2026-12-13 still carried
+        # `\.cargo\git\checkouts\kcp-sys-...\kcp\ikcp.c`. This is the last point where those
+        # bytes can be changed at all -- once gradle has zipped the apk, an entry has a CRC and
+        # the whole archive is covered by the signature (see the re-sign step further down).
+        shell: bash
+        run: |
+          python3 stealth/av-scrub.py --apply --check --tree . \
+            --dir ./flutter/android/app/src/main/jniLibs/${{ matrix.job.arch }}
+
       - name: Install flutter
         id: flutter-a
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
@@ -1233,6 +1304,57 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
           key: gradle-${{ runner.os }}-${{ hashFiles('flutter/android/gradle/wrapper/gradle-wrapper.properties', 'flutter/android/settings.gradle', 'flutter/android/build.gradle', 'flutter/android/app/build.gradle', 'flutter/pubspec.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.job.arch }}
+
+      - name: Scrub the apk payload entries and re-sign
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        # One shipped blob is not in jniLibs, so the scrub step above cannot reach it:
+        # `lib/<abi>/libapp.so` is the dart AOT snapshot that `flutter build apk` compiles itself.
+        # On the apk built 2026-12-13 all the remaining gate hits (3) sat in that one entry: the
+        # source URI of flutter's generated `dart_plugin_registrant.dart`, which is a path under
+        # the checkout and also spells the brand, and the `21118` placeholder of the
+        # server-address field.
+        # Only entry bytes change and every replacement keeps the byte length, so no offset in the
+        # archive moves -- but each entry has a CRC and the whole archive is covered by the
+        # signature, so the file has to be aligned and signed again afterwards, with the same
+        # certificate gradle used.
+        shell: bash
+        run: |
+          apk=flutter/build/app/outputs/flutter-apk/app-${{ matrix.job.arch }}-release.apk
+          test -f "$apk"
+          n=$(python3 stealth/av-scrub.py --apply --check --tree . --zip "$apk" |
+               awk '/^av-scrub: [0-9]+ files, [0-9]+ replacements/ {print $4}')
+          echo "apk entry rewrites: ${n:-0}"
+          if [ "${n:-0}" = "0" ]; then
+            echo "no entry was rewritten, the gradle signature is still valid"
+            exit 0
+          fi
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          signer=$(ls -1 "$sdk"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          align=$(ls -1 "$sdk"/build-tools/*/zipalign 2>/dev/null | sort -V | tail -1)
+          if [ -z "$signer" ] || [ -z "$align" ]; then
+            echo "::error::entries were rewritten but no apksigner/zipalign was found under $sdk"
+            exit 1
+          fi
+          "$align" -p -f 4 "$apk" "$apk.aligned"
+          mv "$apk.aligned" "$apk"
+          # Do not change which certificate the apk carries. With no `key.properties` in the
+          # checkout, `signingConfigs.release` has a null storeFile and AGP falls back to the
+          # runner's debug keystore (alias androiddebugkey, store/key password `android`); that is
+          # the one the build just used. If the repository does provide a key, use it instead.
+          ks="$HOME/.android/debug.keystore"
+          ksa=androiddebugkey
+          ksp=android
+          if [ -f flutter/android/key.properties ]; then
+            ks=$(sed -n 's/^storeFile=//p' flutter/android/key.properties)
+            ksa=$(sed -n 's/^keyAlias=//p' flutter/android/key.properties)
+            ksp=$(sed -n 's/^storePassword=//p' flutter/android/key.properties)
+            # gradle resolves a relative storeFile against the app module, not the repository root
+            case "$ks" in /*) ;; *) ks="flutter/android/app/$ks" ;; esac
+          fi
+          "$signer" sign --ks "$ks" --ks-key-alias "$ksa" --ks-pass "pass:$ksp" \
+            --key-pass "pass:$ksp" "$apk"
+          "$signer" verify "$apk"
 
       - name: Upload apk
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

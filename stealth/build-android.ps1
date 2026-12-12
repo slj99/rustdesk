@@ -61,6 +61,12 @@ param(
     [object]$Docs = 'none',
     # name of the native archive staged into jniLibs (the product name must not be a filename)
     [string]$NativeLib = 'hostcore',
+    # signing of the apk. The payload entries are rewritten after packaging (see
+    # Scrub-Resign-Apk), so the archive has to be signed again afterwards. Empty keystore
+    # = the gradle debug keystore, which is also what the patched gradle build uses.
+    [string]$Keystore = '',
+    [string]$KsAlias = 'androiddebugkey',
+    [string]$KsPass = 'android',
     [switch]$SkipGradlePatch
 )
 $ErrorActionPreference = 'Stop'
@@ -375,6 +381,37 @@ if ($Only -in @('all', 'lib', 'apk')) {
     if ($archCode -ne 0) { throw "av-archive failed (exit $archCode)" }
 }
 
+# Rewrites the staged native libraries in place (stealth/av-scrub.py, same tool and the
+# same reason as on the desktop legs): the rust side is already path-remapped by
+# build-flags.py, but crates that compile C with the `cc` crate bake their own compile
+# lines into DWARF -- measured in the 2026-12-12 21:02 apk, `libhostcore.so` carried
+# `C:\Users\<user>\.cargo\git\checkouts\kcp-sys-.../kcp/ikcp.c`. It has to happen here, on
+# the loose files, because an apk entry has a CRC and the archive is covered by the
+# signature, so nothing can be rewritten after gradle packed it.
+#
+# The function is called from both stage 2 and stage 3: the scrub rules themselves change
+# between runs (the `.cargo` form was added on 2026-12-13), and `-Only apk` re-runs the
+# gradle step over libraries that were staged by an earlier run of this script. The
+# rewrite is idempotent -- a rule that no longer matches is simply a no-op.
+function Scrub-JniLibs([string]$jni) {
+    if (-not (Test-Path "$PSScriptRoot\av-scrub.py")) {
+        "  ::note no stealth/av-scrub.py next to this script, the staged .so files keep their baked-in build paths"
+        return
+    }
+    $py = Resolve-Python
+    if (-not $py) {
+        "  ::note no working python, the staged .so files keep their baked-in build paths"
+        return
+    }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $py "$PSScriptRoot\av-scrub.py" --apply --check --tree $Tree --dir $jni 2>&1 |
+        ForEach-Object { "  scrub   | $_" }
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($code -ne 0) { throw "av-scrub failed (exit $code)" }
+}
+
 # ---- 2. the rust core, then stage the .so where the android build picks it up ----------
 if ($Only -in @('all', 'lib')) {
     if ($Clean) {
@@ -404,11 +441,69 @@ if ($Only -in @('all', 'lib')) {
     $cxx = Join-Path $ndk "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\$($m.ndklib)\libc++_shared.so"
     if (-not (Test-Path $cxx)) { throw "NDK libc++_shared.so not found: $cxx" }
     Copy-Item -Force $cxx $jni
+    Scrub-JniLibs $jni
     Get-ChildItem $jni | ForEach-Object { "  jniLibs: " + $_.Name + "  " + $_.Length + " B" }
+}
+
+# Rewrites the payload entries *inside* the apk and re-signs it.
+#
+# Two shipped blobs are produced by flutter, not by our cargo step, and are not in
+# jniLibs, so stage 2's scrub never sees them: `lib/arm64-v8a/libapp.so` (the dart AOT
+# snapshot) carries strings the dart compiler bakes by itself. Measured on the apk built
+# 2026-12-13 01:19, three gate hits were left, all in that one entry:
+#   build-path-ws + brand-rustdesk  file:///E:/work/rustdesk/flutter/.dart_tool/...
+#                                   (a source URI the registrant keeps)
+#   upstream-ports                  the `21118` hintText of the server-setting field
+# An apk entry has a CRC and the archive is covered by the signature, so the only way to
+# change it is: rewrite the entry (same length, so no offset moves), re-align, re-sign.
+# The signing certificate is the debug key, which is what the patched gradle step already
+# used (`signingConfigs.debug`), so this does not change which certificate the apk carries.
+function Scrub-Resign-Apk([string]$apk) {
+    $py = Resolve-Python
+    if (-not $py) { throw "no working python, cannot rewrite the apk payload entries of $apk" }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $py "$PSScriptRoot\av-scrub.py" --apply --check --tree $Tree --zip $apk 2>&1 |
+        ForEach-Object { "  scrub   | $_" }
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($code -ne 0) { throw "av-scrub --zip failed (exit $code)" }
+
+    $bt = Get-ChildItem (Join-Path $sdk 'build-tools') -Directory -EA SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $bt) { throw "no build-tools under $sdk\build-tools, cannot re-sign $apk" }
+    $align = Join-Path $bt.FullName 'zipalign.exe'
+    $signer = Join-Path $bt.FullName 'apksigner.bat'
+    if (-not (Test-Path $signer)) { throw "missing $signer" }
+
+    $tmp = "$apk.aligned"
+    Remove-Item $tmp -Force -EA SilentlyContinue
+    & cmd.exe /c "`"$align`" -p -f 4 `"$apk`" `"$tmp`"" 2>&1 | ForEach-Object { "  align   | $_" }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $tmp)) { throw "zipalign failed on $apk" }
+    Move-Item -Force $tmp $apk
+
+    $ks = $Keystore
+    if (-not $ks) { $ks = Join-Path $env:USERPROFILE '.android\debug.keystore' }
+    if (-not (Test-Path $ks)) {
+        throw "no keystore ($ks). Either let gradle create the debug keystore by building once, or pass -Keystore <path> -KsAlias <alias> -KsPass <pass>"
+    }
+    & cmd.exe /c "`"$signer`" sign --ks `"$ks`" --ks-key-alias $KsAlias --ks-pass pass:$KsPass --key-pass pass:$KsPass `"$apk`"" 2>&1 |
+        ForEach-Object { "  sign    | $_" }
+    if ($LASTEXITCODE -ne 0) { throw "apksigner sign failed (exit $LASTEXITCODE)" }
+    & cmd.exe /c "`"$signer`" verify `"$apk`"" 2>&1 | ForEach-Object { "  verify  | $_" }
+    if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed after re-signing $apk" }
+    "  resign  : entries rewritten, aligned, signed with $ks (alias $KsAlias)"
 }
 
 # ---- 3. gradle settings + apk ----------------------------------------------------------
 if ($Only -in @('all', 'apk')) {
+    if ($Only -eq 'apk') {
+        # `-Only apk` re-packs libraries staged by an earlier run. Scrub them again: the
+        # rule table changes between runs (the `\.cargo` form was added on 2026-12-13),
+        # and this is the last point where a rewrite is still possible.
+        $jni = Join-Path $Tree "flutter\android\app\src\main\jniLibs\$Abi"
+        if (Test-Path $jni) { Scrub-JniLibs $jni }
+    }
     if (-not $SkipGradlePatch) {
         # same three edits as the workflow's android leg: bigger gradle heap, debug signing
         # (sideload without a keystore) and repository download retries.
@@ -455,6 +550,7 @@ if ($Only -in @('all', 'apk')) {
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     $dst = Join-Path $outDir "stealth-$variant-android-$Abi.apk"
     Copy-Item -Force $apk $dst
+    Scrub-Resign-Apk $dst
     $sha = (Get-FileHash $dst -Algorithm SHA256).Hash
     Get-Item $dst | ForEach-Object {
         "  artifact: " + $_.FullName
