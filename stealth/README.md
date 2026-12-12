@@ -772,4 +772,16 @@ dir "%LOCALAPPDATA%\stealth-<变体>"                           # 首启动解�
 - **硬版资源审计**（`E:\work\rustdesk-hard\build\hard-assets-audit.ps1`）：软版 build-time strip 清单里的每个路径在硬版树里已是空白占位（766 B ico / 133 B png / 68 B png），`res/mac-tray-*.png`、`res/logo.svg`、`res/design.svg`、`res/rustdesk-banner.svg` 已物理删除；唯一 >4096 B 的是 iOS 营销图标 `Icon-App-1024x1024@1x.png`（6022 B），那是 §3 里**有意**填的不透明黑（App Store 不接受带 alpha 的 app 图标）⇒ 假阳性。
 - **`stealth/build-hard-windows.ps1` 与软版对齐**：参数改成 `-App/-Org/-PortBase/-Docs` 并走 `stealth/identity-env.ps1`（原来是手写 `-ProductName` + regex 改 `Runner.rc`），版本资源与软版 / CI 同一个入口 `stealth/strip-assets.ps1 -NeutralizeVersionInfo` ⇒ 两个变体共用一份身份 env，`Runner.rc` 只有一个写入者。
 - **本机已回到出厂形态**（`build\logs\restore-shipped-20261212.log`）：`stealth-hard` / `stealth-soft` / `rustdesk` 进程全停；配置回到 `custom-rendezvous-server='relay.example.com'` + `stealth-pin-server='Y'` + `stealth-guard='Y'`，中继实测残留的真 `key` 已从 `[options]` 删掉；跑的是交付用的 soft 单文件：两个看门狗 + 恰好一个 `--server`，日志只重试不解析的烘入主机 ⇒ 无外发。
-- **仍未做**：CI 本月额度用尽 ⇒ `targets=all` 在两条分支的新 head 上都没复绿（hard 腿那条 `cargo check --locked --bins --features stealth` smoke 也没跑过）；hard 的 android / macos / linux 腿没重编；android 仍只有「编出来 + 包内静态核验」；四枚交付 patch 已按新 head 重生成（口径见 §6.2，清单在 `E:\work\sha256sums.txt`）。
+- **仍未做**：CI 本月额度用尽 ⇒ `targets=all` 在两条分支的新 head 上都没复绿（hard 腿那条 `cargo check --locked --bins --features stealth` smoke 也没跑过）；hard 的 android / macos / linux 腿没重编；android 仍只有「编出来 + 包内静态核验」。
+- **四枚交付 patch 已按新 head 重出并在基线 worktree 复验**（`build\gen-patches.ps1`，口径见 §6.2）：`git am --binary -3` 依次打完 0001 / 0002 ⇒ `tree == soft` / `tree == hard` 都 `True`，末尾 `PATCHES OK`。本轮数字（`E:\work\sha256sums.txt`）：
+
+  下表是本轮重出后的数字（对应 head soft `929296d` / hard `b7fd74c`；再往分支上加 commit 就会变，重出方法见 §6.2，最终以 `E:\work\sha256sums.txt` 为准）：
+
+  | 文件 | 大小 | sha256 |
+  |---|---|---|
+  | `0001-stealth-brand-free-window-free-controlled-side-build.patch` | 4 634 647 B | `4a371196f1603642cc5267ee71198beef9cdeacf57286a69067a8fac17925345` |
+  | `0002-stealth-hard-physically-delete-the-sciter-UI-tray-wh.patch` | **1 957 071 B**（原来 6 299 538 B） | `18807603069a00c47d05a4bd5b32342ebf7314d43f7e1a88173c9c9c26fecc5d` |
+  | `rustdesk-stealth.patch`（squash diff） | 4 617 891 B | `7e848d9bf59cc9391a4aa4a7290164e3685df1826f8761e0e489b4095fc1c8bb` |
+  | `rustdesk-stealth-hard.patch`（squash diff） | 6 557 346 B | `5fbdd7bfb51bacee20650472dc5b32446b158e8ffc8c7c7ebe86c84be21281f6` |
+
+  0002 从 6.3 MB 缩到 2.0 MB 是**预期结果**：硬版分支以前是「旧软版 squash + 删除」，patch 里除了删除还夹着一堆把软版新改动 revert 掉的噪声；现在它只剩那条删除 delta（108 个路径）。打完 0001 的 tree = `9e8408c66e61e77ce0db291c562c835d5f3f3b20`，再打 0002 = `9be8be37de8b9e51e3e2034d5120753784abf882`（= 两条分支 head 的 tree）。

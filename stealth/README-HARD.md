@@ -305,3 +305,17 @@ powershell -ExecutionPolicy Bypass -File stealth\build-hard-windows.ps1 `
 
 CI（本月额度用尽）⇒ `targets=all` 与新 head 上的 hard smoke 步骤（`cargo check --locked --bins --features stealth`）
 都没跑；hard 的 android / macos / linux 腿没重编；解锁状态下的完整回环会话（首帧）没在硬版上取到。
+
+### 9.6 编译证据重跑一遍（把 run 脚本的日志 bug 洗掉）
+
+第一次那轮 `build\run-hard-20261212.ps1` 的日志里 `EXIT-WIN-BUILD=` 是**空的** —— 不是编译失败，
+是 runner 自己的 `L()` 往管道里丢裸字符串：`$code = Run-Phase …` 收到的是一堆日志行而不是退出码
+（同一坑在 `test-green-direct`/`test-guard` 里当年也踩过）。改成 `Write-Host` + 重跑 `-Phases build`
+⇒ 同一份日志里 `-> exit=0`、**`EXIT-WIN-BUILD=0`**（cargo 命中缓存 1.66 s、bundle 重新 stage 68.6 MB、
+smoke 与 `windows-brand-restore` 都 ok），末尾两个 exe 的版本资源仍是
+`DeskRelay` / `com.deskrelay` / `DeskRelay.exe` / 版权空；单文件 exe 没重打 ⇒
+`22 557 696 B`、sha256 `2A497BFA482FAC7A1ACCE4F4D2507C45F37A451C88A313C7D48518C291DD2FC9` 不变。
+证据：`build\logs\hard-20261212.log`（18:41:02 那一段）。
+
+交付 patch 那侧的对照数字（打完两枚后的 tree）在软版 `stealth/README.md` §9「晚更新 4」里，
+口径见 §6.2。
