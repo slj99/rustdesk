@@ -177,6 +177,39 @@ if ($Only -in @('all', 'lib')) {
     "  host libs : $hostTriplet (COFF copies staged into the cross triplet lib dir)"
 }
 
+# Second Windows-host build-script trap, this one about the *linker program*: rustc links every
+# host artifact (the proc-macro2 / serde / winapi / typenum build scripts and procs) with a bare
+# `link.exe` looked up on PATH, and the lib step below runs through Git bash, whose /usr/bin holds
+# the coreutils hardlink(1) under the same name. That shadow turns into
+#   error: linking with `link.exe` failed: exit code: 1
+#   note: `link.exe` returned an unexpected error      (/usr/bin/link: extra operand '...rcgu.o')
+# on every host build script at once. Fix: name the real MSVC linker for the host triple. cargo
+# honours CARGO_TARGET_<HOST_TRIPLE>_LINKER for host artifacts even while cross-compiling, and an
+# absolute path cannot be shadowed by PATH. CI does not need this (its host is Linux).
+if ($Only -in @('all', 'lib')) {
+    if (-not (Get-Item -Path 'Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER' -EA SilentlyContinue)) {
+        $msvcLink = ''
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        if (Test-Path $vswhere) {
+            $ip = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+                Select-Object -First 1
+            if ($ip) {
+                $msvcLink = (Get-ChildItem (Join-Path $ip 'VC\Tools\MSVC\*\bin\Hostx64\x64\link.exe') -EA SilentlyContinue |
+                    Sort-Object FullName -Descending | Select-Object -First 1).FullName
+            }
+        }
+        if (-not $msvcLink) {
+            $msvcLink = (Get-Command link.exe -EA SilentlyContinue |
+                Where-Object { $_.Source -notmatch '\\Git\\' } | Select-Object -First 1).Source
+        }
+        if (-not $msvcLink) {
+            throw "no MSVC link.exe for the host triple -- install the VC++ build tools, or set CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER yourself"
+        }
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $msvcLink
+    }
+    "host linker  : $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"
+}
+
 # OpenSSL: the CI android leg compiles it from source (openssl-sys `vendored` / openssl-src),
 # which on a Windows host wants perl, a Unix `make` AND a `<target>-cc` program prefix -- none
 # of which the NDK/this box provide on PATH. So point openssl-sys at the vcpkg build:
