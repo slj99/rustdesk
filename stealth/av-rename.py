@@ -190,7 +190,9 @@ PROTECTED = ("build/av-gate.ps1", "build/strings-scan.ps1", "build/av-scan.ps1",
              # variable that does not exist
              "stealth/av-gitdeps-census.py",
              # same reason: it spells the banned words it rewrites
-             "stealth/av-scrub.py")
+             "stealth/av-scrub.py",
+             # also quotes the upstream spellings, as the names it detects
+             "stealth/bridge-hygiene.ps1")
 CODE_EXT = (".rs", ".dart", ".kt", ".java", ".cpp", ".cc", ".c", ".h", ".hpp",
             ".swift", ".txt", ".cmake", ".gradle", ".ps1", ".sh", ".py", ".yml",
             ".yaml", ".toml", ".rc", ".inf", ".nsi", ".xml", ".pbxproj", ".proto")
