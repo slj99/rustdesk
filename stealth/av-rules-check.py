@@ -182,6 +182,12 @@ def check_scrub() -> int:
         b'/home/runner/work/rustdesk/rustdesk/flutter/build/windows/x64/runner/Release',
     ]
     m._PAIRS_CACHE = pairs
+    # the pattern table comes from build/av-gate.ps1; without it the loop below would
+    # compare nothing and pass vacuously
+    gpats = m.gate_patterns(os.path.dirname(HERE))
+    if not gpats:
+        print("FAIL  av-scrub.gate_patterns() found no build/av-gate.ps1")
+        bad += 1
     for s in samples:
         out, _hits = m.scrub(s)
         if len(out) != len(s):
@@ -190,7 +196,7 @@ def check_scrub() -> int:
         # only ask about the patterns that matched *before*, since a single sample
         # cannot satisfy the whole table anyway (and vcpkg/.cargo paths in archives are
         # stealth/av-archive.py's job, not this one's)
-        for name, pat in m.gate_patterns().items():
+        for name, pat in gpats.items():
             if re.search(pat, s.decode("latin-1"), re.IGNORECASE) and \
                     re.search(pat, out.decode("latin-1"), re.IGNORECASE):
                 print("FAIL  av-scrub left %s in %r" % (name, s[:60]))
