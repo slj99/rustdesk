@@ -157,9 +157,36 @@ def targets(dirs):
                         yield p
 
 
-def gate_patterns():
+def find_gate(tree=None):
+    """Locate build/av-gate.ps1 (the pattern table lives in the untracked build/ dir).
+
+    The scrubber runs inside the repository (`stealth/`), but the gate script is a build
+    helper under `build/`, which is *not* tracked: a second working tree (the hard
+    variant) may not have a copy. Measured 2026-12-12: `--check` crashed there with
+    FileNotFoundError after the rewriting had already happened. So look around instead:
+    this tree, then a sibling tree's `build/`, then this script's own repository.
+    """
+    cands = []
+    if tree:
+        cands.append(os.path.join(tree, "build", "av-gate.ps1"))
+        parent = os.path.dirname(os.path.abspath(tree))
+        try:
+            for sib in sorted(os.listdir(parent)):
+                cands.append(os.path.join(parent, sib, "build", "av-gate.ps1"))
+        except OSError:
+            pass
+    cands.append(os.path.join(os.path.dirname(HERE), "build", "av-gate.ps1"))
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def gate_patterns(tree=None):
     """build/av-gate.ps1's pattern table, parsed out of the script (one source of truth)."""
-    ps1 = os.path.join(os.path.dirname(HERE), "build", "av-gate.ps1")
+    ps1 = find_gate(tree)
+    if not ps1:
+        return {}
     text = open(ps1, encoding="utf-8-sig", errors="replace").read()
     table = {}
     for m in re.finditer(r"'([a-z][a-z-]+)'\]?\s*=\s*'([^']*)'", text):
@@ -167,11 +194,11 @@ def gate_patterns():
     return table
 
 
-def banned_left(data):
+def banned_left(data, tree=None):
     """Re-scan patched bytes with the gate's patterns; returns [(name, sample)]."""
     blob = data.decode("latin-1")
     left = []
-    for name, pat in gate_patterns().items():
+    for name, pat in gate_patterns(tree).items():
         try:
             rx = re.compile(pat, re.IGNORECASE)
         except re.error:
@@ -200,6 +227,9 @@ def main():
     global _PAIRS_CACHE
     _PAIRS_CACHE = tbl
     sys.stderr.write("av-scrub: %d length-preserving rules\n" % len(tbl))
+    if args.check and not gate_patterns(args.tree):
+        sys.stderr.write("av-scrub: --check skipped, build/av-gate.ps1 not found near %s\n"
+                         % args.tree)
     changed = total = 0
     for p in targets(args.dir):
         data = open(p, "rb").read()
@@ -211,7 +241,7 @@ def main():
         total += sum(n for _, _, n in hits)
         note = ""
         if args.check:
-            left = banned_left(out)
+            left = banned_left(out, args.tree)
             note = "   left: " + (", ".join("%s=%s" % (k, v) for k, v in left) if left else "none")
         print("  %-62s %s%s" % (os.path.relpath(p, os.path.commonpath(args.dir)),
                                 "; ".join("%s->%s x%d" % h for h in hits)[:110], note))
