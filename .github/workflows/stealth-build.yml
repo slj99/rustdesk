@@ -1043,6 +1043,28 @@ jobs:
           PROPS
           tail -n 8 ./flutter/android/gradle.properties
 
+      - name: Check the android XML files parse
+        # The manifest merger reports only
+        #   ManifestMerger2$MergeFailureException: Error parsing .../src/main/AndroidManifest.xml
+        # which tells you nothing about why. Our own comment in that file once contained ` -- `,
+        # and `--` is illegal inside an XML comment, so every apk leg died on it. Fail here, with
+        # the file and the parser message, instead of inside gradle.
+        run: |
+          python3 - <<'PYCHK'
+          import glob, sys, xml.dom.minidom
+          bad = []
+          for f in glob.glob('flutter/android/**/*.xml', recursive=True):
+              try:
+                  xml.dom.minidom.parse(f)
+              except Exception as exc:
+                  bad.append('%s: %s' % (f, exc))
+          for line in bad:
+              print(line)
+          if bad:
+              sys.exit(1)
+          print('android xml ok')
+          PYCHK
+
       - name: Get Flutter packages (lockfile enforced)
         working-directory: flutter
         # pub.dev throttles the same way maven central does.
