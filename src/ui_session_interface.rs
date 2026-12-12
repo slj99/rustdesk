@@ -14,7 +14,7 @@ use base::fs;
 use base::message_proto::*;
 #[cfg(feature = "flutter")]
 use bytes::Bytes;
-use hbb_common::{
+use hostbase::{
     allow_err,
     config::{Config, LocalConfig, PeerConfig},
     get_version_number, log,
@@ -717,7 +717,7 @@ impl<T: InvokeUiSession> Session<T> {
                         ControlKey::RWin => ControlKey::Control,
                         _ => ck,
                     };
-                    hbb_common::protobuf::EnumOrUnknown::new(ck)
+                    hostbase::protobuf::EnumOrUnknown::new(ck)
                 })
                 .collect();
 
@@ -1683,7 +1683,7 @@ impl<T: InvokeUiSession> Session<T> {
 
     pub fn printer_response(&self, id: i32, path: String, printer_name: String) {
         self.printer_names.write().unwrap().insert(id, printer_name);
-        let to = std::env::temp_dir().join(format!("rustdesk_printer_{id}"));
+        let to = std::env::temp_dir().join(format!("hostcore_printer_{id}"));
         self.send(Data::SendFiles((
             id,
             base::fs::JobType::Printer,
@@ -1947,7 +1947,7 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                         ControlKey::RWin => ControlKey::Control,
                         _ => ck,
                     };
-                    hbb_common::protobuf::EnumOrUnknown::new(ck)
+                    hostbase::protobuf::EnumOrUnknown::new(ck)
                 })
                 .collect();
         };
@@ -2050,7 +2050,10 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
                 || handler.args[2].parse::<i32>().unwrap_or(0) <= 0
                 || port <= 0
             {
-                handler.on_error("Invalid arguments, usage:<br><br> rustdesk --port-forward remote-id listen-port remote-host remote-port");
+                handler.on_error(&format!(
+                    "Invalid arguments, usage:<br><br> {} --port-forward remote-id listen-port remote-host remote-port",
+                    crate::get_app_name()
+                ));
             }
             let remote_host = handler.args[1].clone();
             let remote_port = handler.args[2].parse::<i32>().unwrap_or(0);

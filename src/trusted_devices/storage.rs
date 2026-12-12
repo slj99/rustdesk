@@ -1,4 +1,4 @@
-use hbb_common::{
+use hostbase::{
     anyhow::anyhow, config::Config2, password_security::symmetric_crypt, sodiumoxide::base64,
     ResultType,
 };
@@ -26,7 +26,7 @@ impl GrantsStorage {
             Ok(grants) => grants,
             Err(error) => {
                 const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     LOG_INTERVAL,
                     warn,
                     "Revoking unreadable trusted-device grants: {error}"

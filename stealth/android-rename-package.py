@@ -1,6 +1,6 @@
 """Rewrite the Android kotlin package name.
 
-Upstream keeps its classes in `com.carriez.flutter_hbb`, which is the first
+Upstream keeps its classes in `com.carriez.hostcore_app`, which is the first
 string a scanner of the apk sees (it is also the package name of the official
 app). The classes live in a neutral package now; the *installed* package name of
 the apk is `applicationId`, which `app/build.gradle` derives from the same
@@ -12,7 +12,7 @@ import io
 import os
 
 ROOT = "flutter/android"
-OLD = "com.carriez.flutter_hbb"
+OLD = "com.carriez.hostcore_app"
 NEW = "com.hostapp.core"
 
 changed = []

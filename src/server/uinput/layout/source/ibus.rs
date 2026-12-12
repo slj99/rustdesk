@@ -3,7 +3,7 @@ use dbus::{
     blocking::{stdintf::org_freedesktop_dbus::Properties, Connection},
     channel::Channel,
 };
-use hbb_common::{anyhow::anyhow, bail, ResultType};
+use hostbase::{anyhow::anyhow, bail, ResultType};
 use std::{env, fs, io::ErrorKind, path::PathBuf};
 
 const IBUS_SERVICE: &str = "org.freedesktop.IBus";

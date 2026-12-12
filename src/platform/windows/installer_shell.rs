@@ -1,7 +1,7 @@
 use super::{
     installer_files::ProtectedInstallFile, installer_handoff::directory, wide_string, ResultType,
 };
-use hbb_common::{anyhow::anyhow, bail, log};
+use hostbase::{anyhow::anyhow, bail, log};
 use std::{
     ffi::OsString,
     io, mem,
@@ -76,7 +76,7 @@ pub(super) fn staged_shortcut_commands(
     let file = ProtectedInstallFile::new(&directory::path()?.with_extension("lnk"), &bytes)?;
     let source = path_for_cmd_environment(file.path())?;
     let commands = format!(
-        "copy /B /Y \"{source}\" \"%RUSTDESK_OUTPUT_DIR%\\{filename}\" > nul || exit /b {BATCH_SHORTCUT_COPY_FAILURE_EXIT_CODE}"
+        "copy /B /Y \"{source}\" \"%HOSTCORE_OUTPUT_DIR%\\{filename}\" > nul || exit /b {BATCH_SHORTCUT_COPY_FAILURE_EXIT_CODE}"
     );
     Ok((commands, file))
 }

@@ -2,7 +2,7 @@ use super::{
     android, android_descriptor::DocumentDescriptor, file_transfer_send_confirm_request,
     DataSource, DataStream, FileTransferBlock, FileTransferSendConfirmRequest, TransferJob,
 };
-use hbb_common::{anyhow::anyhow, bail, compress::decompress, ResultType};
+use hostbase::{anyhow::anyhow, bail, compress::decompress, ResultType};
 use serde_json::{json, Value};
 use tokio::{
     fs::File,
@@ -124,7 +124,7 @@ impl TransferJob {
             if let Err(cleanup_error) = self.cancel_document().await {
                 const CLEANUP_ERROR_LOG_INTERVAL: std::time::Duration =
                     std::time::Duration::from_secs(60);
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     CLEANUP_ERROR_LOG_INTERVAL,
                     warn,
                     "Failed to clean up document transfer {}: {}",

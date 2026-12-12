@@ -11,7 +11,7 @@ pub use artifact::{
 use base::config::keys;
 use download::ensure_verified_update_artifact;
 pub(crate) use download::remove_update_file;
-use hbb_common::{bail, config, log, ResultType};
+use hostbase::{bail, config, log, ResultType};
 use std::{
     path::Path,
     sync::{
@@ -38,12 +38,12 @@ struct MacUpdateLock {
 
 #[cfg(target_os = "macos")]
 fn acquire_mac_update_lock() -> ResultType<MacUpdateLock> {
-    let path = std::path::PathBuf::from("/var/run/rustdesk-update.lock");
+    let path = std::path::PathBuf::from("/var/run/hostcore-update.lock");
     let handle = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
-        .custom_flags(hbb_common::libc::O_NOFOLLOW | hbb_common::libc::O_CLOEXEC)
+        .custom_flags(hostbase::libc::O_NOFOLLOW | hostbase::libc::O_CLOEXEC)
         .open(&path)?;
     let metadata = handle.metadata()?;
     if !metadata.file_type().is_file() || metadata.uid() != 0 {
@@ -55,9 +55,9 @@ fn acquire_mac_update_lock() -> ResultType<MacUpdateLock> {
     // launch. O_CLOEXEC means this lock does not cover the detached bundle
     // swap; flock is released when this guard is dropped or the process exits.
     let lock_result = unsafe {
-        hbb_common::libc::flock(
+        hostbase::libc::flock(
             handle.as_raw_fd(),
-            hbb_common::libc::LOCK_EX | hbb_common::libc::LOCK_NB,
+            hostbase::libc::LOCK_EX | hostbase::libc::LOCK_NB,
         )
     };
     if lock_result != 0 {
@@ -329,7 +329,7 @@ fn update_new_version(update_msi: bool, version: &str, file_path: &PathBuf, expe
                 } else {
                     // Clean up any residual staging directory from previous custom client
                     let staging_dir = crate::platform::get_custom_client_staging_dir();
-                    hbb_common::allow_err!(crate::platform::remove_custom_client_staging_dir(
+                    hostbase::allow_err!(crate::platform::remove_custom_client_staging_dir(
                         &staging_dir
                     ));
                     None
@@ -357,7 +357,7 @@ fn update_new_version(update_msi: bool, version: &str, file_path: &PathBuf, expe
                 };
                 if !update_launched {
                     if let Some(dir) = custom_client_staging_dir {
-                        hbb_common::allow_err!(crate::platform::remove_custom_client_staging_dir(
+                        hostbase::allow_err!(crate::platform::remove_custom_client_staging_dir(
                             &dir
                         ));
                     }
@@ -390,9 +390,9 @@ fn update_new_version(update_msi: bool, version: &str, file_path: &PathBuf, expe
 /// an unknown session state.
 #[cfg(target_os = "macos")]
 pub fn has_no_active_conns_ipc() -> bool {
-    let result = match hbb_common::tokio::runtime::Runtime::new() {
+    let result = match hostbase::tokio::runtime::Runtime::new() {
         Ok(rt) => rt.block_on(query_no_active_conns_ipc()),
-        Err(err) => Err(hbb_common::anyhow::anyhow!(
+        Err(err) => Err(hostbase::anyhow::anyhow!(
             "failed to create IPC runtime: {err}"
         )),
     };
@@ -417,11 +417,11 @@ async fn query_no_active_conns_ipc() -> ResultType<bool> {
         let mut conn = crate::ipc::connect_for_uid(IPC_TIMEOUT_MS, uid, "")
             .await
             .map_err(|err| {
-                hbb_common::anyhow::anyhow!("IPC connection failed for uid {uid}: {err}")
+                hostbase::anyhow::anyhow!("IPC connection failed for uid {uid}: {err}")
             })?;
         conn.send(&crate::ipc::Data::HasNoActiveConns(None))
             .await
-            .map_err(|err| hbb_common::anyhow::anyhow!("IPC send failed for uid {uid}: {err}"))?;
+            .map_err(|err| hostbase::anyhow::anyhow!("IPC send failed for uid {uid}: {err}"))?;
         match conn.next_timeout(IPC_TIMEOUT_MS).await {
             Ok(Some(crate::ipc::Data::HasNoActiveConns(Some(true)))) => {}
             Ok(Some(crate::ipc::Data::HasNoActiveConns(Some(false)))) => return Ok(false),
@@ -435,7 +435,7 @@ async fn query_no_active_conns_ipc() -> ResultType<bool> {
 
 #[cfg(target_os = "macos")]
 fn wait_for_failed_update_retry() {
-    const FAILURE_MARKER: &str = "/var/root/.rustdeskupdate_failed";
+    const FAILURE_MARKER: &str = "/var/root/.hostcoreupdate_failed";
     let marker = std::path::Path::new(FAILURE_MARKER);
     if !marker.exists() {
         return;
@@ -473,7 +473,7 @@ fn wait_for_failed_update_retry() {
 #[cfg(target_os = "macos")]
 pub fn start_auto_update_macos() {
     let spawn_result = std::thread::Builder::new()
-        .name("rustdesk-auto-update".to_owned())
+        .name("hostcore-auto-update".to_owned())
         .spawn(|| {
             log::info!("[root-update] Auto-update scheduler thread started.");
             std::thread::sleep(INITIAL_CHECK_DELAY);
@@ -531,8 +531,8 @@ pub fn check_update_as_root() -> ResultType<bool> {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
-            if name_str.starts_with(".rustdeskupdate-root-")
-                || name_str.starts_with(".rustdeskdownload-")
+            if name_str.starts_with(".hostcoreupdate-root-")
+                || name_str.starts_with(".hostcoredownload-")
             {
                 let path = entry.path();
                 let Ok(metadata) = std::fs::symlink_metadata(&path) else {
@@ -581,7 +581,7 @@ pub fn check_update_as_root() -> ResultType<bool> {
     // Use mktemp so a local user cannot pre-create a predictable path and
     // permanently deny updates for a reused service PID.
     let private_tmp_output = std::process::Command::new("/usr/bin/mktemp")
-        .args(["-d", "/tmp/.rustdeskdownload-XXXXXX"])
+        .args(["-d", "/tmp/.hostcoredownload-XXXXXX"])
         .output()?;
     if !private_tmp_output.status.success() {
         bail!(
@@ -590,7 +590,7 @@ pub fn check_update_as_root() -> ResultType<bool> {
         );
     }
     let private_tmp = String::from_utf8(private_tmp_output.stdout)
-        .map_err(|err| hbb_common::anyhow::anyhow!("[root-update] mktemp output error: {}", err))?
+        .map_err(|err| hostbase::anyhow::anyhow!("[root-update] mktemp output error: {}", err))?
         .trim()
         .to_owned();
     if private_tmp.is_empty() {

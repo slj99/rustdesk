@@ -1,4 +1,4 @@
-use hbb_common::ResultType;
+use hostbase::ResultType;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 

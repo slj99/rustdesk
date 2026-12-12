@@ -9,9 +9,9 @@ use bytes::Bytes;
 
 pub use connection::*;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use hbb_common::config::Config2;
-use hbb_common::tcp::{self, new_listener};
-use hbb_common::{
+use hostbase::config::Config2;
+use hostbase::tcp::{self, new_listener};
+use hostbase::{
     allow_err,
     anyhow::Context,
     bail,
@@ -134,7 +134,7 @@ pub fn new() -> ServerPtr {
     let mut server = Server {
         connections: HashMap::new(),
         services: HashMap::new(),
-        id_count: hbb_common::rand::random::<i32>() % 1000 + 1000, // ensure positive
+        id_count: hostbase::rand::random::<i32>() % 1000 + 1000, // ensure positive
     };
     server.add_service(Box::new(audio_service::new()));
     #[cfg(not(target_os = "ios"))]
@@ -220,7 +220,7 @@ pub async fn create_tcp_connection(
 ) -> ResultType<()> {
     let mut stream = stream;
     // The address the connection layer keys on, whitelist and admission alike.
-    let addr = hbb_common::try_into_v4(addr);
+    let addr = hostbase::try_into_v4(addr);
     let id = server.write().unwrap().get_new_id();
     // Admitted before the identity handshake, so a peer that stalls in it, or after it without
     // logging in, holds its place the whole time; an address over its share is turned away.
@@ -775,7 +775,7 @@ pub async fn start_server(is_server: bool, no_server: bool) {
             Err(err) => {
                 log::info!("server not started: {err:?}, no_server: {no_server}");
                 if no_server {
-                    hbb_common::sleep(1.0).await;
+                    hostbase::sleep(1.0).await;
                     std::thread::spawn(|| start_server(false, true));
                 } else {
                     log::info!("try start server");
@@ -874,7 +874,7 @@ async fn sync_and_watch_config_dir(sync_done_tx: Option<tokio::sync::oneshot::Se
     let mut sync_done_tx = sync_done_tx;
     let tries = if crate::is_server() { 30 } else { 3 };
     log::debug!("#tries of ipc service connection: {}", tries);
-    use hbb_common::sleep;
+    use hostbase::sleep;
     for i in 1..=tries {
         sleep(i as f32 * CONFIG_SYNC_INTERVAL_SECS).await;
         match crate::ipc::connect_root_service(1000).await {
@@ -993,7 +993,7 @@ pub async fn stop_main_window_process() {
     // but --server usually can be auto restarted by --service, so it is ok
     if let Ok(mut conn) = crate::ipc::connect(IPC_TIMEOUT_MS, "").await {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if unsafe { hbb_common::libc::geteuid() } != 0 && crate::platform::is_installed() {
+        if unsafe { hostbase::libc::geteuid() } != 0 && crate::platform::is_installed() {
             allow_err!(
                 conn.send_takeover_close(IPC_TIMEOUT_MS).await,
                 "Main IPC takeover failed"
@@ -1021,7 +1021,7 @@ mod windows_gui_startup_tests {
         System::Threading::WaitForSingleObject,
     };
 
-    const CHILD_TEST: &str = "RUSTDESK_TEST_GUI_IPC_CHILD";
+    const CHILD_TEST: &str = "HOSTCORE_TEST_GUI_IPC_CHILD";
     const CHILD_TIMEOUT_MS: u32 = 10_000;
     // An unmatched test filter exits with zero without running the child assertions.
     const CHILD_SUCCESS_EXIT_CODE: i32 = 42;
@@ -1029,7 +1029,7 @@ mod windows_gui_startup_tests {
     #[test]
     fn windows_gui_survives_ipc_bind_failure() {
         if std::env::var_os(CHILD_TEST).is_some() {
-            *hbb_common::config::APP_NAME.write().unwrap() =
+            *hostbase::config::APP_NAME.write().unwrap() =
                 format!("RustDesk-ipc-test-{}", std::process::id());
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()

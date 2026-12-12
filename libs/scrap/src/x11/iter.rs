@@ -3,7 +3,7 @@ use std::ptr;
 use std::rc::Rc;
 
 use crate::Pixfmt;
-use hbb_common::libc;
+use hostbase::libc;
 
 use super::ffi::*;
 use super::{Display, Rect, Server};

@@ -12,7 +12,7 @@ impl Connection<'_> {
             || (!self.stream.is_secured() && !crate::common::is_direct_ip_access(&self.lr.username))
             || self.require_2fa.is_none()
             || self.from_switch
-            || !hbb_common::config::Config::get_bool_option(
+            || !hostbase::config::Config::get_bool_option(
                 base::config::keys::OPTION_ENABLE_TRUSTED_DEVICES,
             )
             || (!self.lr.trusted_device_v2_supported && self.lr.hwid.is_empty())

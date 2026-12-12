@@ -1,4 +1,4 @@
-use hbb_common::anyhow::{bail, Result};
+use hostbase::anyhow::{bail, Result};
 
 const STEREO_CHANNELS: usize = 2;
 

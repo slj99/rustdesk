@@ -1,9 +1,9 @@
 //! Option keys shared across the app.
 //!
-//! The handful that `hbb_common` itself reads stay defined there and are
+//! The handful that `hostbase` itself reads stay defined there and are
 //! re-exported here, so callers always use this one path.
 
-pub use hbb_common::config::keys::*;
+pub use hostbase::config::keys::*;
 
 pub const OPTION_VIEW_ONLY: &str = "view_only";
 pub const OPTION_SHOW_MONITORS_TOOLBAR: &str = "show_monitors_toolbar";
@@ -165,7 +165,7 @@ pub const OPTION_ALLOW_LOGON_SCREEN_PASSWORD: &str = "allow-logon-screen-passwor
 pub const OPTION_ALLOW_DEEP_LINK_PASSWORD: &str = "allow-deep-link-password";
 pub const OPTION_ALLOW_DEEP_LINK_SERVER_SETTINGS: &str = "allow-deep-link-server-settings";
 pub const OPTION_ONE_WAY_FILE_TRANSFER: &str = "one-way-file-transfer";
-pub const OPTION_ALLOW_HTTPS_21114: &str = "allow-https-21114";
+pub const OPTION_ALLOW_HTTPS_21114: &str = "allow-https-api-port";
 pub const OPTION_USE_RAW_TCP_FOR_API: &str = "use-raw-tcp-for-api";
 pub const OPTION_HIDE_POWERED_BY_ME: &str = "hide-powered-by-me";
 pub const OPTION_MAIN_WINDOW_ALWAYS_ON_TOP: &str = "main-window-always-on-top";
@@ -438,7 +438,7 @@ mod tests {
         }
 
         let here = names(include_str!("keys.rs"));
-        let there = names(include_str!("../../../hbb_common/src/config.rs"));
+        let there = names(include_str!("../../../hostbase/src/config.rs"));
         assert!(
             !here.is_empty() && !there.is_empty(),
             "key parsing found nothing"
@@ -447,7 +447,7 @@ mod tests {
         let both: Vec<_> = here.iter().filter(|n| there.contains(n)).collect();
         assert!(
             both.is_empty(),
-            "defined in both crates, so the local one shadows hbb_common's \
+            "defined in both crates, so the local one shadows hostbase's \
              with no diagnostic: {:?}",
             both
         );

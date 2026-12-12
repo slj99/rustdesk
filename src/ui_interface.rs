@@ -1,7 +1,7 @@
 use base::config::keys::{self, *};
 #[cfg(any(target_os = "android", target_os = "ios"))]
-use hbb_common::password_security;
-use hbb_common::{
+use hostbase::password_security;
+use hostbase::{
     allow_err,
     bytes::Bytes,
     config::{self, Config, LocalConfig, PeerConfig, CONNECT_TIMEOUT, RENDEZVOUS_PORT},
@@ -12,7 +12,7 @@ use hbb_common::{
     tokio,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use hbb_common::{
+use hostbase::{
     sleep,
     tokio::{sync::mpsc, time},
 };
@@ -368,7 +368,7 @@ pub fn get_options() -> String {
 
 #[inline]
 pub fn test_if_valid_server(host: String, test_with_proxy: bool) -> String {
-    hbb_common::socket_client::test_if_valid_server(&host, test_with_proxy)
+    hostbase::socket_client::test_if_valid_server(&host, test_with_proxy)
 }
 
 #[inline]
@@ -423,15 +423,15 @@ pub fn get_sound_inputs() -> Vec<String> {
 
 #[inline]
 pub fn set_options(m: HashMap<String, String>) {
-    hbb_common::allow_err!(try_set_options(m));
+    hostbase::allow_err!(try_set_options(m));
 }
 
-pub fn try_set_options(m: HashMap<String, String>) -> hbb_common::ResultType<()> {
+pub fn try_set_options(m: HashMap<String, String>) -> hostbase::ResultType<()> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         if !crate::trusted_devices::config::changes_authentication(&m) {
             *OPTIONS.lock().unwrap() = m.clone();
-            hbb_common::allow_err!(ipc::set_options(m));
+            hostbase::allow_err!(ipc::set_options(m));
             return Ok(());
         }
         ipc::set_options(m.clone())?;
@@ -442,11 +442,11 @@ pub fn try_set_options(m: HashMap<String, String>) -> hbb_common::ResultType<()>
     Ok(())
 }
 
-pub fn set_auth_option(key: String, value: String) -> hbb_common::ResultType<()> {
+pub fn set_auth_option(key: String, value: String) -> hostbase::ResultType<()> {
     if key == keys::OPTION_TRUSTED_DEVICE_EXPIRATION
         && !matches!(value.as_str(), "" | "1" | "7" | "30" | "90" | "0")
     {
-        hbb_common::bail!("Invalid trusted-device expiration period");
+        hostbase::bail!("Invalid trusted-device expiration period");
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let mut options = ipc::get_options();
@@ -466,7 +466,7 @@ pub fn set_option(key: String, value: String) {
         || key == keys::OPTION_ENABLE_TRUSTED_DEVICES
         || key == keys::OPTION_TRUSTED_DEVICE_EXPIRATION
     {
-        hbb_common::allow_err!(set_auth_option(key, value));
+        hostbase::allow_err!(set_auth_option(key, value));
         return;
     }
     if &key == "stop-service" {
@@ -841,7 +841,7 @@ pub fn discover() {
 
 #[cfg(feature = "flutter")]
 pub fn peer_to_map(id: String, p: PeerConfig) -> HashMap<&'static str, String> {
-    use hbb_common::sodiumoxide::base64;
+    use hostbase::sodiumoxide::base64;
     HashMap::<&str, String>::from_iter([
         ("id", id),
         ("username", p.info.username.clone()),
@@ -888,7 +888,7 @@ pub fn remove_discovered(id: String) {
 
 #[inline]
 pub fn get_uuid() -> String {
-    crate::encode64(hbb_common::get_uuid())
+    crate::encode64(hostbase::get_uuid())
 }
 
 #[inline]
@@ -1149,7 +1149,7 @@ pub fn deploy_device(token: String, new_id: Option<String>) -> DeployResult {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let local_id = ipc::get_id();
     let id_to_deploy = new_id.clone().unwrap_or_else(|| local_id.clone());
-    let uuid = crate::encode64(hbb_common::get_uuid());
+    let uuid = crate::encode64(hostbase::get_uuid());
     let pk = crate::encode64(Config::get_key_pair().1);
     let body = serde_json::json!({
         "id": id_to_deploy,
@@ -1360,13 +1360,13 @@ pub fn account_auth_result() -> String {
 
 #[cfg(feature = "flutter")]
 pub fn set_user_default_option(key: String, value: String) {
-    use hbb_common::config::UserDefaultConfig;
+    use hostbase::config::UserDefaultConfig;
     UserDefaultConfig::load().set(key, value);
 }
 
 #[cfg(feature = "flutter")]
 pub fn get_user_default_option(key: String) -> String {
-    use hbb_common::config::UserDefaultConfig;
+    use hostbase::config::UserDefaultConfig;
     UserDefaultConfig::load().get(&key)
 }
 
@@ -1413,7 +1413,7 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
 
     loop {
         if let Ok(mut c) = ipc::connect(1000, "").await {
-            let mut timer = crate::rustdesk_interval(time::interval(time::Duration::from_secs(1)));
+            let mut timer = crate::hostcore_interval(time::interval(time::Duration::from_secs(1)));
             loop {
                 tokio::select! {
                     res = c.next() => {
@@ -1556,26 +1556,26 @@ pub async fn change_id_shared(id: String, old_id: String) -> String {
 }
 
 pub async fn change_id_shared_(id: String, old_id: String) -> &'static str {
-    if !hbb_common::is_valid_custom_id(&id) {
+    if !hostbase::is_valid_custom_id(&id) {
         log::debug!(
             "debugging invalid id: \"{id}\", len: {}, base64: \"{}\"",
             id.len(),
             crate::encode64(&id)
         );
         let bom = id.trim_start_matches('\u{FEFF}');
-        log::debug!("bom: {}", hbb_common::is_valid_custom_id(&bom));
+        log::debug!("bom: {}", hostbase::is_valid_custom_id(&bom));
         return INVALID_FORMAT;
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let uuid = Bytes::from(
-        hbb_common::machine_uid::get()
+        hostbase::machine_uid::get()
             .unwrap_or("".to_owned())
             .as_bytes()
             .to_vec(),
     );
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    let uuid = Bytes::from(hbb_common::get_uuid());
+    let uuid = Bytes::from(hostbase::get_uuid());
 
     if uuid.is_empty() {
         log::error!("Failed to change id, uuid is_empty");
@@ -1621,7 +1621,7 @@ async fn check_id(
     id: String,
     uuid: Bytes,
 ) -> &'static str {
-    if let Ok(mut socket) = hbb_common::socket_client::connect_tcp(
+    if let Ok(mut socket) = hostbase::socket_client::connect_tcp(
         crate::check_port(rendezvous_server, RENDEZVOUS_PORT),
         CONNECT_TIMEOUT,
     )
@@ -1762,7 +1762,7 @@ pub fn set_unlock_pin(pin: String) -> String {
 
 #[cfg(feature = "flutter")]
 pub fn max_encrypt_len() -> usize {
-    hbb_common::config::ENCRYPT_MAX_LEN
+    hostbase::config::ENCRYPT_MAX_LEN
 }
 
 pub fn is_remote_modify_enabled_by_control_permissions() -> Option<bool> {

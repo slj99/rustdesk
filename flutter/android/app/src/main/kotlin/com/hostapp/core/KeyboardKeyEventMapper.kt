@@ -1,11 +1,11 @@
-package hbb;
+package wire;
 import android.view.KeyEvent
 import android.view.KeyCharacterMap
-import hbb.MessageOuterClass.KeyboardMode
-import hbb.MessageOuterClass.ControlKey
+import wire.MessageOuterClass.KeyboardMode
+import wire.MessageOuterClass.ControlKey
 
 object KeyEventConverter {
-    fun toAndroidKeyEvent(keyEventProto: hbb.MessageOuterClass.KeyEvent): KeyEvent {
+    fun toAndroidKeyEvent(keyEventProto: wire.MessageOuterClass.KeyEvent): KeyEvent {
         var chrValue = 0
         var modifiers = 0
 
@@ -40,7 +40,7 @@ object KeyEventConverter {
         return KeyEvent(0, 0, action, chrValue, 0, modifiers)
     }
 
-    private fun convertModifier(controlKey: hbb.MessageOuterClass.ControlKey): Int {
+    private fun convertModifier(controlKey: wire.MessageOuterClass.ControlKey): Int {
         // Add logic to map ControlKey values to Android KeyEvent key codes.
         // You'll need to provide the mapping for each key.
         return when (controlKey) {
@@ -70,7 +70,7 @@ object KeyEventConverter {
         return 0
     }
 
-    private fun convertControlKeyToKeyCode(controlKey: hbb.MessageOuterClass.ControlKey): Int {
+    private fun convertControlKeyToKeyCode(controlKey: wire.MessageOuterClass.ControlKey): Int {
         // Add logic to map ControlKey values to Android KeyEvent key codes.
         // You'll need to provide the mapping for each key.
         return when (controlKey) {

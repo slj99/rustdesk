@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common.dart';
-import 'package:flutter_hbb/desktop/pages/remote_tab_page.dart';
-import 'package:flutter_hbb/models/platform_model.dart';
-import 'package:flutter_hbb/models/state_model.dart';
+import 'package:hostcore_app/common.dart';
+import 'package:hostcore_app/desktop/pages/remote_tab_page.dart';
+import 'package:hostcore_app/models/platform_model.dart';
+import 'package:hostcore_app/models/state_model.dart';
 import 'package:provider/provider.dart';
 
 /// multi-tab desktop remote screen

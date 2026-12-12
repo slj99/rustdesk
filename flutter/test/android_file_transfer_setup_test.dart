@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_hbb/common.dart';
-import 'package:flutter_hbb/generated_bridge.dart';
-import 'package:flutter_hbb/mobile/widgets/android_file_transfer_setup.dart';
-import 'package:flutter_hbb/models/model.dart';
-import 'package:flutter_hbb/models/platform_model.dart';
-import 'package:flutter_hbb/models/server_model.dart';
+import 'package:hostcore_app/common.dart';
+import 'package:hostcore_app/generated_bridge.dart';
+import 'package:hostcore_app/mobile/widgets/android_file_transfer_setup.dart';
+import 'package:hostcore_app/models/model.dart';
+import 'package:hostcore_app/models/platform_model.dart';
+import 'package:hostcore_app/models/server_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class _Binding extends Fake implements RustdeskImpl {
+class _Binding extends Fake implements HostcoreImpl {
   final options = <String, String>{};
 
   @override

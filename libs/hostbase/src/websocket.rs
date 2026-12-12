@@ -643,7 +643,7 @@ mod tests {
         Config::set_option("relay-server".to_string(), "127.0.0.1".to_string());
         Config::set_option(
             "api-server".to_string(),
-            "https://api.rustdesk.com".to_string(),
+            "https://api.hostcore.com".to_string(),
         );
         assert_eq!(
             check_ws("[0:0:0:0:0:0:0:1]:21115"),
@@ -760,7 +760,7 @@ mod tests {
             "custom-rendezvous-server".to_string(),
             "rustdesk.com".to_string(),
         );
-        Config::set_option("relay-server".to_string(), "relay.rustdesk.com".to_string());
+        Config::set_option("relay-server".to_string(), "relay.hostcore.com".to_string());
         Config::set_option(
             "api-server".to_string(),
             "https://rustdesk.com:8443".to_string(),
@@ -775,8 +775,8 @@ mod tests {
             "wss://rustdesk.com:8443/ws/relay"
         );
         assert_eq!(
-            check_ws("relay.rustdesk.com:21117"),
-            "wss://relay.rustdesk.com:8443/ws/relay"
+            check_ws("relay.hostcore.com:21117"),
+            "wss://relay.hostcore.com:8443/ws/relay"
         );
         // a peer's server or a relay on another host keeps the default port
         assert_eq!(check_ws("example.com:21116"), "wss://example.com/ws/id");

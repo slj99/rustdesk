@@ -3,7 +3,7 @@ use crate::port_forward_mux::{
     charge, close_msg, effective_window, opened_msg, run_channel, FrameSink, Inbound, RecvWindow,
     SendCredit, CHANNEL_WINDOW, INITIAL_WINDOW, MAX_CHANNELS,
 };
-use hbb_common::{
+use hostbase::{
     bytes::Bytes,
     log,
     timeout,
@@ -256,7 +256,7 @@ fn unreachable_message(addr: &str, is_rdp: bool) -> String {
 mod tests {
     use super::*;
     use crate::port_forward_mux::{CHANNEL_WINDOW, MAX_CHANNELS};
-    use hbb_common::{
+    use hostbase::{
         tokio::{
             self,
             io::{AsyncReadExt, AsyncWriteExt},

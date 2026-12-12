@@ -1,5 +1,5 @@
 use super::{ResultType, VERIFIED_UPDATE_FILE_PREFIX};
-use hbb_common::{anyhow::anyhow, bail, log};
+use hostbase::{anyhow::anyhow, bail, log};
 use std::{
     io::Write,
     os::windows::fs::{MetadataExt, OpenOptionsExt},
@@ -62,7 +62,7 @@ fn verified_update_file_path(file: &str) -> ResultType<PathBuf> {
         "{}{}-{}.{}",
         VERIFIED_UPDATE_FILE_PREFIX,
         std::process::id(),
-        hbb_common::rand::random::<u64>(),
+        hostbase::rand::random::<u64>(),
         extension
     ));
     if extension == "msi" {
@@ -223,16 +223,16 @@ mod tests {
     #[test]
     fn mismatched_sha256_removes_verified_copy() {
         let source_path = std::env::temp_dir().join(format!(
-            "rustdesk-update-source-{}-{}.exe",
+            "hostcore-update-source-{}-{}.exe",
             std::process::id(),
-            hbb_common::rand::random::<u64>()
+            hostbase::rand::random::<u64>()
         ));
         std::fs::write(&source_path, b"update").unwrap();
         let unrelated_path = std::env::temp_dir().join(format!(
             "{}{}-{}.exe",
             VERIFIED_UPDATE_FILE_PREFIX,
             std::process::id(),
-            hbb_common::rand::random::<u64>()
+            hostbase::rand::random::<u64>()
         ));
         std::fs::write(&unrelated_path, b"unrelated update").unwrap();
 
@@ -260,9 +260,9 @@ mod tests {
     #[test]
     fn verified_update_file_size_must_match_expected_size() {
         let source_path = std::env::temp_dir().join(format!(
-            "rustdesk-update-size-test-{}-{}.exe",
+            "hostcore-update-size-test-{}-{}.exe",
             std::process::id(),
-            hbb_common::rand::random::<u64>()
+            hostbase::rand::random::<u64>()
         ));
         std::fs::write(&source_path, b"rustdesk").unwrap();
         let verified_file = copy_and_verify_update_file_sha256(

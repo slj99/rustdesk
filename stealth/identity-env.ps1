@@ -3,7 +3,7 @@
 One place that turns build parameters into the identity/network environment every
 stealth build reads:
 
-  * `libs/hbb_common/build.rs`  -> APP_NAME, ORG, DOCS, SERVER, KEY, UPDATE_HOST,
+  * `libs/hostbase/build.rs`  -> APP_NAME, ORG, DOCS, SERVER, KEY, UPDATE_HOST,
                                    PORT_BASE, VER_TYPE           (rust half)
   * `build.rs` (root)           -> BUILD_APP_NAME, BUILD_ORG    (window titles, uni
                                    link scheme, service names)
@@ -39,6 +39,13 @@ function Set-StealthIdentity {
         [string]$Relay = '',
         [string]$UpdateHost = '',
         [string]$VerType = '',
+        # Public endpoints the upstream build dials without being told to. Passing an
+        # empty value means "this build dials none of them": no public STUN server, no
+        # public IPv6-translation domain, no public api/cloud domain. `-IceServers` is a
+        # comma-separated list of `stun:host:port`.
+        [string]$IceServers = '',
+        [string]$PunchDomain = '',
+        [string]$PublicDomain = '',
         # Android only: the installed package name and the launcher label. Both are
         # derived from -App/-Org by gradle when left empty.
         [string]$AppId = '',
@@ -48,14 +55,14 @@ function Set-StealthIdentity {
         [string]$NativeLib = ''
     )
     $map = [ordered]@{
-        RUSTDESK_STEALTH_APP_NAME     = $App
-        RUSTDESK_STEALTH_ORG          = $Org
-        RUSTDESK_STEALTH_PORT_BASE    = $PortBase
-        RUSTDESK_STEALTH_API          = $Api
-        RUSTDESK_STEALTH_RELAY        = $Relay
-        RUSTDESK_STEALTH_APP_ID       = $AppId
-        RUSTDESK_STEALTH_APP_LABEL    = $AppLabel
-        RUSTDESK_STEALTH_NATIVE_LIB   = $NativeLib
+        HOSTCORE_STEALTH_APP_NAME     = $App
+        HOSTCORE_STEALTH_ORG          = $Org
+        HOSTCORE_STEALTH_PORT_BASE    = $PortBase
+        HOSTCORE_STEALTH_API          = $Api
+        HOSTCORE_STEALTH_RELAY        = $Relay
+        HOSTCORE_STEALTH_APP_ID       = $AppId
+        HOSTCORE_STEALTH_APP_LABEL    = $AppLabel
+        HOSTCORE_STEALTH_NATIVE_LIB   = $NativeLib
     }
     foreach ($name in $map.Keys) {
         $value = $map[$name]
@@ -66,22 +73,28 @@ function Set-StealthIdentity {
     # written as the `none` sentinel, because a Windows environment block cannot hold an
     # empty variable and PowerShell's `$env:X = ''` deletes it: the build scripts could
     # not tell an intentionally empty value from an unset one (unset = keep upstream's
-    # name). libs/hbb_common/build.rs maps the sentinel back to the empty string.
+    # name). libs/hostbase/build.rs maps the sentinel back to the empty string.
     # The emptiness only counts when the parameter is named explicitly; `-Docs` spells
     # "not passed at all" as `__unset__` because an empty string is taken there.
     $nullable = [ordered]@{
-        RUSTDESK_STEALTH_DOCS        = $Docs
-        RUSTDESK_STEALTH_SERVER      = $Server
-        RUSTDESK_STEALTH_KEY         = $Key
-        RUSTDESK_STEALTH_UPDATE_HOST = $UpdateHost
-        RUSTDESK_STEALTH_VER_TYPE    = $VerType
+        HOSTCORE_STEALTH_DOCS          = $Docs
+        HOSTCORE_STEALTH_SERVER        = $Server
+        HOSTCORE_STEALTH_KEY           = $Key
+        HOSTCORE_STEALTH_UPDATE_HOST   = $UpdateHost
+        HOSTCORE_STEALTH_VER_TYPE      = $VerType
+        HOSTCORE_STEALTH_ICE_SERVERS   = $IceServers
+        HOSTCORE_STEALTH_PUNCH_DOMAIN  = $PunchDomain
+        HOSTCORE_STEALTH_PUBLIC_DOMAIN = $PublicDomain
     }
     $paramOf = @{
-        RUSTDESK_STEALTH_DOCS        = 'Docs'
-        RUSTDESK_STEALTH_SERVER      = 'Server'
-        RUSTDESK_STEALTH_KEY         = 'Key'
-        RUSTDESK_STEALTH_UPDATE_HOST = 'UpdateHost'
-        RUSTDESK_STEALTH_VER_TYPE    = 'VerType'
+        HOSTCORE_STEALTH_DOCS          = 'Docs'
+        HOSTCORE_STEALTH_SERVER        = 'Server'
+        HOSTCORE_STEALTH_KEY           = 'Key'
+        HOSTCORE_STEALTH_UPDATE_HOST   = 'UpdateHost'
+        HOSTCORE_STEALTH_VER_TYPE      = 'VerType'
+        HOSTCORE_STEALTH_ICE_SERVERS   = 'IceServers'
+        HOSTCORE_STEALTH_PUNCH_DOMAIN  = 'PunchDomain'
+        HOSTCORE_STEALTH_PUBLIC_DOMAIN = 'PublicDomain'
     }
     foreach ($name in $nullable.Keys) {
         $value = [string]$nullable[$name]
@@ -92,6 +105,14 @@ function Set-StealthIdentity {
             Set-Item -Path "Env:$name" -Value 'none'
         }
     }
+
+    # A build that renames itself is not the client upstream ships, and it has to be
+    # able to say so without spelling upstream's name: `common::is_custom_client()`
+    # compares the baked app name against this baked value, so `none` (empty) means
+    # "never equal, and no upstream string in the artifact". Set it whenever an app
+    # identity was passed, which is exactly the renamed case.
+    if ($App) { Set-Item -Path 'Env:HOSTCORE_STEALTH_UPSTREAM_APP_NAME' -Value 'none' }
+    if ($Org) { Set-Item -Path 'Env:HOSTCORE_STEALTH_UPSTREAM_ORG' -Value 'none' }
 
     # What the build is going to look like on the machine, spelled out once so a build
     # log answers "which identity did this artifact carry" without opening the binary.

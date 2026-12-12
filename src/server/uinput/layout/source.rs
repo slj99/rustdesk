@@ -3,7 +3,7 @@ use gtk::{
     gio::{self, prelude::SettingsExt},
     glib::variant::FromVariant,
 };
-use hbb_common::{anyhow::anyhow, bail, ResultType};
+use hostbase::{anyhow::anyhow, bail, ResultType};
 use std::{error::Error, ffi::CString, fmt, time::Duration};
 
 mod ibus;

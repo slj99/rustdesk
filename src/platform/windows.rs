@@ -6,7 +6,7 @@ use crate::{
     privacy_mode::win_topmost_window::{self, WIN_TOPMOST_INJECTED_PROCESS_EXE},
 };
 use base::message_proto::{DisplayInfo, Resolution, WindowsSession};
-use hbb_common::{
+use hostbase::{
     allow_err,
     anyhow::anyhow,
     bail,
@@ -1246,7 +1246,7 @@ pub fn portable_service_logon_helper_paths() -> Option<(PathBuf, PathBuf)> {
     // Keep parity with history for now: derive LocalAppData from user profile path.
     // If users report redirected/non-standard LocalAppData issues, switch to:
     // `BaseDirs::new()?.data_local_dir()` for Known Folder-based resolution.
-    let user_dir = hbb_common::directories_next::UserDirs::new()?;
+    let user_dir = hostbase::directories_next::UserDirs::new()?;
     // Named after this build, not after the upstream product: the logon helper is a
     // copy of the executable that sits in a directory whose name is visible to every
     // scanner that looks at the profile.
@@ -1718,7 +1718,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
     }
     // The elevated runner expands this to `%~f0.dir`, beside its protected copy.
     // Do not stage privileged shortcut artifacts in the user-writable `%TEMP%`.
-    let tmp_path = "%RUSTDESK_OUTPUT_DIR%".to_owned();
+    let tmp_path = "%HOSTCORE_OUTPUT_DIR%".to_owned();
     let (mk_shortcut_commands, mk_shortcut_file) = staged_shortcut_commands(
         shortcut_bytes(&exe, None, shortcut_icon_location.as_deref())?,
         &format!("{app_name}.lnk"),
@@ -1962,7 +1962,7 @@ pub fn uninstall_me(kill_self: bool) -> ResultType<()> {
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(hbb_common::anyhow::Error::from)
+            .map_err(hostbase::anyhow::Error::from)
             .and_then(|runtime| {
                 runtime.block_on(crate::trusted_devices::config::refresh_from_server())
             });
@@ -2081,9 +2081,12 @@ fn get_public_base_dir() -> PathBuf {
 
 #[inline]
 pub fn get_custom_client_staging_dir() -> PathBuf {
+    // Both directory names are the build's own: the outer one is the app's data
+    // directory (same name every other app-level path uses) and the staging name is
+    // derived from it, so a renamed build leaves no upstream directory behind.
     get_public_base_dir()
-        .join("RustDesk")
-        .join("RustDeskCustomClientStaging")
+        .join(env!("BUILD_APP_NAME"))
+        .join(concat!(env!("BUILD_APP_NAME"), "CustomClientStaging"))
 }
 
 /// Removes the custom client staging directory.
@@ -2378,7 +2381,7 @@ pub fn create_shortcut(id: &str) -> ResultType<()> {
     let exe = std::env::current_exe()?.to_str().unwrap_or("").to_owned();
     // https://github.com/rustdesk/rustdesk/issues/13735
     // Replace ':' with '_' for filename since ':' is not allowed in Windows filenames
-    // https://github.com/rustdesk/hbb_common/blob/8b0e25867375ba9e6bff548acf44fe6d6ffa7c0e/src/config.rs#L1384
+    // https://github.com/rustdesk/hostbase/blob/8b0e25867375ba9e6bff548acf44fe6d6ffa7c0e/src/config.rs#L1384
     let filename = id.replace(':', "_");
     let shortcut_icon_location = get_shortcut_icon_location("", &exe);
     let shortcut = write_vbs(
@@ -3231,7 +3234,7 @@ pub fn uninstall_cert() -> ResultType<()> {
 }
 
 mod cert {
-    use hbb_common::ResultType;
+    use hostbase::ResultType;
 
     extern "C" {
         fn DeleteRustDeskTestCertsW();
@@ -3406,7 +3409,7 @@ pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(hbb_common::anyhow::Error::from)
+            .map_err(hostbase::anyhow::Error::from)
             .and_then(|runtime| {
                 runtime.block_on(crate::trusted_devices::config::refresh_from_server())
             });
@@ -3475,7 +3478,7 @@ fn get_install_service_commands(path: &str, exe: &str) -> ResultType<InstallComm
         format!(
             "
 {tray_shortcut_commands}
-copy /Y \"%RUSTDESK_OUTPUT_DIR%\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\\""
+copy /Y \"%HOSTCORE_OUTPUT_DIR%\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\\""
         )
     };
     let script = format!(
@@ -3802,12 +3805,12 @@ fn normalize_msi_product_code(value: &str) -> Option<String> {
 
 fn build_msi_uninstall_command(product_code: &str) -> String {
     format!(
-        "set \"RUSTDESK_MSI_EXIT_CODE=\"\n\
+        "set \"HOSTCORE_MSI_EXIT_CODE=\"\n\
 MsiExec.exe /X {product_code} /norestart REBOOT=ReallySuppress\n\
-set \"RUSTDESK_MSI_EXIT_CODE=%ERRORLEVEL%\"\n\
-if \"%RUSTDESK_MSI_EXIT_CODE%\"==\"{MSI_EXIT_SUCCESS_REBOOT_REQUIRED}\" echo MSI uninstall succeeded with a reboot recommendation; continuing without reboot.\n\
-if \"%RUSTDESK_MSI_EXIT_CODE%\"==\"{MSI_EXIT_SUCCESS_REBOOT_INITIATED}\" echo MSI uninstall succeeded with a reboot request; continuing without forcing reboot.\n\
-if not \"%RUSTDESK_MSI_EXIT_CODE%\"==\"0\" if not \"%RUSTDESK_MSI_EXIT_CODE%\"==\"{MSI_EXIT_SUCCESS_REBOOT_REQUIRED}\" if not \"%RUSTDESK_MSI_EXIT_CODE%\"==\"{MSI_EXIT_SUCCESS_REBOOT_INITIATED}\" exit /b %RUSTDESK_MSI_EXIT_CODE%\n\
+set \"HOSTCORE_MSI_EXIT_CODE=%ERRORLEVEL%\"\n\
+if \"%HOSTCORE_MSI_EXIT_CODE%\"==\"{MSI_EXIT_SUCCESS_REBOOT_REQUIRED}\" echo MSI uninstall succeeded with a reboot recommendation; continuing without reboot.\n\
+if \"%HOSTCORE_MSI_EXIT_CODE%\"==\"{MSI_EXIT_SUCCESS_REBOOT_INITIATED}\" echo MSI uninstall succeeded with a reboot request; continuing without forcing reboot.\n\
+if not \"%HOSTCORE_MSI_EXIT_CODE%\"==\"0\" if not \"%HOSTCORE_MSI_EXIT_CODE%\"==\"{MSI_EXIT_SUCCESS_REBOOT_REQUIRED}\" if not \"%HOSTCORE_MSI_EXIT_CODE%\"==\"{MSI_EXIT_SUCCESS_REBOOT_INITIATED}\" exit /b %HOSTCORE_MSI_EXIT_CODE%\n\
 ver > nul"
     )
 }
@@ -4262,7 +4265,7 @@ pub fn message_box(text: &str) {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect::<Vec<u16>>();
-    let caption = "RustDesk Output"
+    let caption = "Service output"
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect::<Vec<u16>>();
@@ -4395,7 +4398,7 @@ pub fn is_installed_daemon() -> bool {
             false
         }
         Err(error) => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 SERVICE_QUERY_LOG_INTERVAL,
                 error,
                 "Failed to query service registration for {service_name}; suppressing installation tip: {error:?}"
@@ -4416,11 +4419,11 @@ pub fn is_x64() -> bool {
 }
 
 pub fn try_kill_rustdesk_main_window_process() -> ResultType<()> {
-    // Kill rustdesk.exe without extra arg, should only be called by --server
+    // Kill hostcore.exe without extra arg, should only be called by --server
     // We can find the exact process which occupies the ipc, see more from https://github.com/winsiderss/systeminformer
     let app_name = crate::get_app_name().to_lowercase();
     log::info!("try kill main window process");
-    use hbb_common::sysinfo::System;
+    use hostbase::sysinfo::System;
     let mut sys = System::new();
     sys.refresh_processes();
     let my_uid = sys
@@ -4464,7 +4467,7 @@ pub fn try_kill_rustdesk_main_window_process() -> ResultType<()> {
         log::info!("kill process success: {:?}, pid = {:?}", p.cmd(), p.pid());
         return Ok(());
     }
-    bail!("failed to find rustdesk main window process");
+    bail!("failed to find the main window process");
 }
 
 fn nt_terminate_process(process_id: DWORD) -> ResultType<()> {
@@ -4516,7 +4519,7 @@ pub fn try_set_window_foreground(window: HWND) {
 }
 
 pub mod reg_display_settings {
-    use hbb_common::{bail, ResultType};
+    use hostbase::{bail, ResultType};
     use serde_derive::{Deserialize, Serialize};
     use std::collections::HashMap;
     use winreg::{enums::*, RegValue};
@@ -4783,7 +4786,7 @@ pub fn send_raw_data_to_printer(printer_name: Option<String>, data: Vec<u8>) -> 
             data.len() as c_ulong,
         );
         if res != 0 {
-            bail!("Failed to send data to the printer, see logs in C:\\Windows\\temp\\test_rustdesk.log for more details.");
+            bail!("Failed to send data to the printer, see logs in C:\\Windows\\temp\\test_hostcore.log for more details.");
         } else {
             log::info!("Successfully sent data to the printer");
         }
@@ -4854,7 +4857,7 @@ pub fn get_pids_with_first_arg_check_session<S1: AsRef<str>, S2: AsRef<str>>(
     name: S1,
     arg: S2,
     same_session_id: bool,
-) -> ResultType<Vec<hbb_common::sysinfo::Pid>> {
+) -> ResultType<Vec<hostbase::sysinfo::Pid>> {
     // Though `wmic` can return the sessionId, for simplicity we only return processid.
     let pids = get_pids_with_first_arg_by_wmic(name, arg);
     if !same_session_id {
@@ -4886,7 +4889,7 @@ fn get_pids_with_args_from_wmic_output<S2: AsRef<str>>(
     output: std::borrow::Cow<'_, str>,
     name: &str,
     args: &[S2],
-) -> Vec<hbb_common::sysinfo::Pid> {
+) -> Vec<hostbase::sysinfo::Pid> {
     // CommandLine=
     // ProcessId=33796
     //
@@ -4904,7 +4907,7 @@ fn get_pids_with_args_from_wmic_output<S2: AsRef<str>>(
         if line.starts_with("ProcessId=") {
             if proc_found {
                 if let Ok(pid) = line["ProcessId=".len()..].trim().parse::<u32>() {
-                    pids.push(hbb_common::sysinfo::Pid::from_u32(pid));
+                    pids.push(hostbase::sysinfo::Pid::from_u32(pid));
                 }
                 proc_found = false;
             }
@@ -4930,7 +4933,7 @@ fn get_pids_with_args_from_wmic_output<S2: AsRef<str>>(
 pub(super) fn get_pids_with_args_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
     name: S1,
     args: &[S2],
-) -> Vec<hbb_common::sysinfo::Pid> {
+) -> Vec<hostbase::sysinfo::Pid> {
     let name = name.as_ref().to_lowercase();
     std::process::Command::new("wmic.exe")
         .args([
@@ -4958,14 +4961,14 @@ fn get_pids_with_first_arg_from_wmic_output(
     output: std::borrow::Cow<'_, str>,
     name: &str,
     arg: &str,
-) -> Vec<hbb_common::sysinfo::Pid> {
+) -> Vec<hostbase::sysinfo::Pid> {
     let mut pids = Vec::new();
     let mut proc_found = false;
     for line in output.lines() {
         if line.starts_with("ProcessId=") {
             if proc_found {
                 if let Ok(pid) = line["ProcessId=".len()..].trim().parse::<u32>() {
-                    pids.push(hbb_common::sysinfo::Pid::from_u32(pid));
+                    pids.push(hostbase::sysinfo::Pid::from_u32(pid));
                 }
                 proc_found = false;
             }
@@ -5004,7 +5007,7 @@ fn get_pids_with_first_arg_from_wmic_output(
 pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
     name: S1,
     arg: S2,
-) -> Vec<hbb_common::sysinfo::Pid> {
+) -> Vec<hostbase::sysinfo::Pid> {
     let name = name.as_ref().to_lowercase();
     let arg = arg.as_ref().to_lowercase();
     std::process::Command::new("wmic.exe")

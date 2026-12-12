@@ -10,7 +10,7 @@ use crate::{
     AdapterDevice, CodecFormat, EncodeInput, EncodeYuvFormat, Pixfmt,
 };
 use base::message_proto::{EncodedVideoFrame, EncodedVideoFrames, VideoFrame};
-use hbb_common::{
+use hostbase::{
     anyhow::{anyhow, bail, Context},
     bytes::Bytes,
     log, ResultType,

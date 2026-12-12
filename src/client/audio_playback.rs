@@ -1,4 +1,4 @@
-use hbb_common::{log, log_throttle::LogThrottle, thiserror};
+use hostbase::{log, log_throttle::LogThrottle, thiserror};
 use ringbuf::{ring_buffer::RbBase, Rb};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},

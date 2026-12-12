@@ -12,7 +12,7 @@ pub use management::{devices, remove, renew};
 #[cfg(test)]
 pub(crate) mod tests;
 
-use hbb_common::{
+use hostbase::{
     anyhow::anyhow,
     bail,
     config::Config2,
@@ -174,7 +174,7 @@ pub fn token_verifier(token: &[u8]) -> Option<[u8; TOKEN_BYTES]> {
 }
 
 pub fn random_token() -> ResultType<[u8; TOKEN_BYTES]> {
-    hbb_common::sodiumoxide::init()
+    hostbase::sodiumoxide::init()
         .map_err(|_| anyhow!("Could not initialize secure random generation"))?;
     let mut token = [0; TOKEN_BYTES];
     randombytes::randombytes_into(&mut token);
@@ -196,7 +196,7 @@ fn load_grants(storage: &GrantsStorage, scope: &[u8; TOKEN_BYTES]) -> ResultType
         ))
         .into());
     }
-    if grants.cleanup(hbb_common::get_time()) {
+    if grants.cleanup(hostbase::get_time()) {
         storage.write(&grants).map_err(authority::Unavailable)?;
     }
     Ok(grants)
@@ -211,7 +211,7 @@ pub fn clear() -> ResultType<()> {
         Ok(settings) => Some(settings.scope),
         Err(error) => {
             const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-            hbb_common::throttled_log!(LOG_INTERVAL, warn,
+            hostbase::throttled_log!(LOG_INTERVAL, warn,
                 "Cannot read trusted-device authentication settings; revoking grants without an authentication scope: {error:#}");
             None
         }
@@ -235,7 +235,7 @@ pub fn initialize() -> ResultType<()> {
     if scope_changed {
         grants.revoke(Some(current.scope))?;
     }
-    if policy::update_expiration(&mut grants, current.validity_days, hbb_common::get_time())
+    if policy::update_expiration(&mut grants, current.validity_days, hostbase::get_time())
         || scope_changed
     {
         storage.write(&grants)?;

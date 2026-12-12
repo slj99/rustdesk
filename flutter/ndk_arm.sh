@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-cargo ndk --platform 21 --target armv7-linux-androideabi build --locked --release --features "flutter,hwcodec${RUSTDESK_CARGO_EXTRA_FEATURES:+,$RUSTDESK_CARGO_EXTRA_FEATURES}"
+cargo ndk --platform 21 --target armv7-linux-androideabi build --locked --release --features "flutter,hwcodec${HOSTCORE_CARGO_EXTRA_FEATURES:+,$HOSTCORE_CARGO_EXTRA_FEATURES}"

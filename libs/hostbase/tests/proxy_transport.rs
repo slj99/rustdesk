@@ -1,4 +1,4 @@
-use hbb_common::{
+use hostbase::{
     config::{APP_NAME, OVERWRITE_SETTINGS},
     proxy::{Proxy, ProxyError},
     tcp::DynTcpStream,

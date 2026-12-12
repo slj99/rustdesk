@@ -7,7 +7,7 @@ use super::{
     installer_shell::path_for_cmd_environment,
     remove_custom_client_staging_dir, ResultType, REG_NAME_INSTALL_PRINTER,
 };
-use hbb_common::{allow_err, anyhow::anyhow, bail, log};
+use hostbase::{allow_err, anyhow::anyhow, bail, log};
 use std::path::Path;
 
 pub use file::{copy_and_verify_update_file_sha256, VerifiedUpdateFile};
@@ -82,10 +82,10 @@ fn launch_verified_exe(exe: &str, expected_sha256: &str) -> ResultType<()> {
     let update = ProtectedInstallFile::copy_verified(Path::new(exe), expected_sha256)?;
     let source = path_for_cmd_environment(update.path())?;
     let commands = format!(
-        "set \"RUSTDESK_VERIFIED_EXE_SOURCE={source}\"\r\n\
-         set \"RUSTDESK_VERIFIED_EXE=%RUSTDESK_OUTPUT_DIR%\\{VERIFIED_EXE_FILENAME}\"\r\n\
-         copy /B /Y \"%RUSTDESK_VERIFIED_EXE_SOURCE%\" \"%RUSTDESK_VERIFIED_EXE%\" > nul || exit /b {VERIFIED_UPDATE_COPY_FAILURE_EXIT_CODE}\r\n\
-         start \"\" /wait \"%RUSTDESK_VERIFIED_EXE%\" --update || exit /b {VERIFIED_EXE_LAUNCH_FAILURE_EXIT_CODE}"
+        "set \"HOSTCORE_VERIFIED_EXE_SOURCE={source}\"\r\n\
+         set \"HOSTCORE_VERIFIED_EXE=%HOSTCORE_OUTPUT_DIR%\\{VERIFIED_EXE_FILENAME}\"\r\n\
+         copy /B /Y \"%HOSTCORE_VERIFIED_EXE_SOURCE%\" \"%HOSTCORE_VERIFIED_EXE%\" > nul || exit /b {VERIFIED_UPDATE_COPY_FAILURE_EXIT_CODE}\r\n\
+         start \"\" /wait \"%HOSTCORE_VERIFIED_EXE%\" --update || exit /b {VERIFIED_EXE_LAUNCH_FAILURE_EXIT_CODE}"
     );
     run_cmds(
         InstallCommands {
@@ -122,14 +122,14 @@ fn verified_msi_install_commands(msi: &Path, quiet: bool) -> ResultType<String> 
         " INSTALLPRINTER=0"
     };
     Ok(format!(
-        "set \"RUSTDESK_VERIFIED_MSI_SOURCE={source}\"\r\n\
-         set \"RUSTDESK_VERIFIED_MSI=%RUSTDESK_OUTPUT_DIR%\\{VERIFIED_MSI_FILENAME}\"\r\n\
-         copy /B /Y \"%RUSTDESK_VERIFIED_MSI_SOURCE%\" \"%RUSTDESK_VERIFIED_MSI%\" > nul || exit /b {VERIFIED_UPDATE_COPY_FAILURE_EXIT_CODE}\r\n\
-         msiexec.exe /i \"%RUSTDESK_VERIFIED_MSI%\"{quiet_args}{printer_args} REBOOT=ReallySuppress /norestart\r\n\
-         set \"RUSTDESK_MSI_EXIT_CODE=%ERRORLEVEL%\"\r\n\
-         if \"%RUSTDESK_MSI_EXIT_CODE%\"==\"{reboot_initiated}\" exit /b {success}\r\n\
-         if \"%RUSTDESK_MSI_EXIT_CODE%\"==\"{reboot_required}\" exit /b {success}\r\n\
-         exit /b %RUSTDESK_MSI_EXIT_CODE%",
+        "set \"HOSTCORE_VERIFIED_MSI_SOURCE={source}\"\r\n\
+         set \"HOSTCORE_VERIFIED_MSI=%HOSTCORE_OUTPUT_DIR%\\{VERIFIED_MSI_FILENAME}\"\r\n\
+         copy /B /Y \"%HOSTCORE_VERIFIED_MSI_SOURCE%\" \"%HOSTCORE_VERIFIED_MSI%\" > nul || exit /b {VERIFIED_UPDATE_COPY_FAILURE_EXIT_CODE}\r\n\
+         msiexec.exe /i \"%HOSTCORE_VERIFIED_MSI%\"{quiet_args}{printer_args} REBOOT=ReallySuppress /norestart\r\n\
+         set \"HOSTCORE_MSI_EXIT_CODE=%ERRORLEVEL%\"\r\n\
+         if \"%HOSTCORE_MSI_EXIT_CODE%\"==\"{reboot_initiated}\" exit /b {success}\r\n\
+         if \"%HOSTCORE_MSI_EXIT_CODE%\"==\"{reboot_required}\" exit /b {success}\r\n\
+         exit /b %HOSTCORE_MSI_EXIT_CODE%",
         success = ERROR_SUCCESS.0,
         reboot_initiated = ERROR_SUCCESS_REBOOT_INITIATED.0,
         reboot_required = ERROR_SUCCESS_REBOOT_REQUIRED.0,

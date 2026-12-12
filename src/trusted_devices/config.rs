@@ -2,7 +2,7 @@ use super::policy;
 pub(crate) use super::policy::uses_windows_host_profile;
 pub use super::policy::{changes_authentication, update_options};
 use base::config::keys;
-use hbb_common::{
+use hostbase::{
     anyhow::{anyhow, Context},
     bail,
     config::{self, Config, Config2},
@@ -18,7 +18,7 @@ const SYNC_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn log_sync_error(error: impl std::fmt::Display) {
-    hbb_common::throttled_log!(
+    hostbase::throttled_log!(
         SYNC_LOG_INTERVAL,
         error,
         "Configuration sync rejected: {error}"
@@ -28,7 +28,7 @@ pub fn log_sync_error(error: impl std::fmt::Display) {
 pub async fn update<T: Send + 'static>(
     apply: impl FnOnce() -> ResultType<T> + Send + 'static,
 ) -> ResultType<T> {
-    hbb_common::tokio::task::spawn_blocking(apply).await?
+    hostbase::tokio::task::spawn_blocking(apply).await?
 }
 
 pub async fn update_auth<T: Send + 'static>(
@@ -77,7 +77,7 @@ pub async fn refresh_from_server() -> ResultType<()> {
         Ok(Some(Data::SecurityConfigError(error))) => bail!(error),
         Ok(_) => bail!("The host did not provide its current configuration"),
         Err(error) => {
-            hbb_common::log::warn!(
+            hostbase::log::warn!(
                 "Host unavailable during service removal; revoking local trusted devices (re-enrollment required): {error:#}"
             );
             // The next service import must not restore an inactive, stale grant copy.
@@ -111,7 +111,7 @@ pub struct Snapshot {
 fn read<T: serde::de::DeserializeOwned + Default>(path: &Path) -> ResultType<T> {
     match std::fs::read_to_string(path) {
         Ok(data) => {
-            hbb_common::toml::from_str(&data).context("Read trusted-device authentication settings")
+            hostbase::toml::from_str(&data).context("Read trusted-device authentication settings")
         }
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(T::default()),
         Err(error) => Err(error).context("Open trusted-device authentication settings"),

@@ -1,7 +1,7 @@
 use super::{
     connect_with_path, ipc_auth::ensure_peer_executable_matches_current_by_pid_opt, Connection,
 };
-use hbb_common::{
+use hostbase::{
     anyhow::{anyhow, ensure},
     config::Config,
     ResultType,
@@ -45,7 +45,7 @@ pub(super) async fn verify_sync_client(connection: &Connection) -> ResultType<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hbb_common::tokio::{
+    use hostbase::tokio::{
         self,
         io::{AsyncReadExt, AsyncWriteExt},
         net::UnixListener,
@@ -53,7 +53,7 @@ mod tests {
     };
     use std::{env, fs, os::unix::fs::DirBuilderExt, path::Path, process::Stdio};
 
-    const ROLE: &str = "RUSTDESK_TEST_SYNC_PEER";
+    const ROLE: &str = "HOSTCORE_TEST_SYNC_PEER";
     const TEST_TIMEOUT_MS: u64 = 10_000;
     // libtest also exits successfully when an exact filter selects no tests.
     const OWNER_VERIFIED: i32 = 42;
@@ -67,7 +67,7 @@ mod tests {
             .kill_on_drop(true);
         let Some(role) = env::var_os(ROLE) else {
             let result =
-                hbb_common::timeout(TEST_TIMEOUT_MS, child.env(ROLE, "owner").output()).await??;
+                hostbase::timeout(TEST_TIMEOUT_MS, child.env(ROLE, "owner").output()).await??;
             assert_eq!(
                 result.status.code(),
                 Some(OWNER_VERIFIED),
@@ -82,9 +82,9 @@ mod tests {
         } else {
             None
         };
-        if unsafe { hbb_common::libc::geteuid() } == 0 {
+        if unsafe { hostbase::libc::geteuid() } == 0 {
             const UNPRIVILEGED_UID: u32 = 65_534;
-            if unsafe { hbb_common::libc::setuid(UNPRIVILEGED_UID) } != 0 {
+            if unsafe { hostbase::libc::setuid(UNPRIVILEGED_UID) } != 0 {
                 return Err(std::io::Error::last_os_error().into());
             }
         }
@@ -101,7 +101,7 @@ mod tests {
     }
 
     async fn check_sync_senders(mut other: Child) -> ResultType<()> {
-        *hbb_common::config::APP_NAME.write().unwrap() =
+        *hostbase::config::APP_NAME.write().unwrap() =
             format!("rd-sync-{}", uuid::Uuid::new_v4());
         let main_path = Config::ipc_path("");
         let directory = Path::new(&main_path).parent().unwrap().to_owned();

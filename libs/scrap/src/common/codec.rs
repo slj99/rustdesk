@@ -28,8 +28,8 @@ use base::message_proto::{
     feature = "vram",
     target_os = "windows"
 ))]
-use hbb_common::config::option2bool;
-use hbb_common::{
+use hostbase::config::option2bool;
+use hostbase::{
     anyhow::anyhow,
     bail,
     config::{Config, PeerConfig},
@@ -887,7 +887,7 @@ pub fn enable_directx_capture() -> bool {
 #[cfg(windows)]
 pub fn allow_d3d_render() -> bool {
     use base::config::keys::OPTION_ALLOW_D3D_RENDER as OPTION;
-    option2bool(OPTION, &hbb_common::config::LocalConfig::get_option(OPTION))
+    option2bool(OPTION, &hostbase::config::LocalConfig::get_option(OPTION))
 }
 
 pub const BR_BEST: f32 = 1.5;
@@ -1039,7 +1039,7 @@ fn disable_av1() -> bool {
 #[cfg(not(target_os = "ios"))]
 pub fn test_av1() {
     use base::config::keys::OPTION_AV1_TEST;
-    use hbb_common::rand::Rng;
+    use hostbase::rand::Rng;
     use std::{sync::Once, time::Duration};
 
     if disable_av1() || !Config::get_option(OPTION_AV1_TEST).is_empty() {
@@ -1056,7 +1056,7 @@ pub fn test_av1() {
             let move_step = 50;
             let generate_fake_data =
                 |frame_index: u32, dst_fmt: EncodeYuvFormat| -> ResultType<Vec<u8>> {
-                    let mut rng = hbb_common::rand::thread_rng();
+                    let mut rng = hostbase::rand::thread_rng();
                     let mut bgra = vec![0u8; (width * height * 4) as usize];
                     let gradient = frame_index as f32 / frame_count as f32;
                     // floating block

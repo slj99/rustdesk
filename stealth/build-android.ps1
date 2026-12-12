@@ -39,8 +39,14 @@ param(
     [string]$Key = '',
     [string]$Api = '',
     [string]$Relay = '',
+    # Public endpoints, all off by default (the anti-detection stance): no public STUN,
+    # no public IPv6-translation domain, no public api domain. Pass values to opt in
+    # ($IceServers is a comma-separated list of stun:host:port).
+    [string]$IceServers = '',
+    [string]$PunchDomain = '',
+    [string]$PublicDomain = '',
     # Build identity: the name this build goes by. Same variables the rust half reads
-    # (libs/hbb_common/build.rs), and flutter/android/app/build.gradle derives the apk's
+    # (libs/hostbase/build.rs), and flutter/android/app/build.gradle derives the apk's
     # package name, launcher label and deep-link scheme from them.
     [string]$App = 'DeskRelay',
     [string]$Org = 'com.deskrelay',
@@ -49,6 +55,10 @@ param(
     # label shown by the launcher; empty = -App
     [string]$AppLabel = '',
     [string]$PortBase = '22116',
+    # Documentation links are identity too. The strict stance is to bake *no* docs host
+    # (`none` -> the empty value), so no upstream documentation URL ends up in the apk;
+    # pass a url to opt back in, or `-Docs __unset__` to keep upstream's.
+    [object]$Docs = 'none',
     # name of the native archive staged into jniLibs (the product name must not be a filename)
     [string]$NativeLib = 'hostcore',
     [switch]$SkipGradlePatch
@@ -210,38 +220,45 @@ if ($Only -in @('all', 'lib')) {
     "host linker  : $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"
 }
 
-# OpenSSL: the CI android leg compiles it from source (openssl-sys `vendored` / openssl-src),
-# which on a Windows host wants perl, a Unix `make` AND a `<target>-cc` program prefix -- none
-# of which the NDK/this box provide on PATH. So point openssl-sys at the vcpkg build:
-#   vcpkg install openssl:arm64-android --triplet arm64-android --overlay-triplets=...
+# OpenSSL + libsodium: the CI android legs compile them from source (openssl-sys `vendored`
+# / openssl-src, libsodium-sys' own build), which on a Windows host wants perl, a Unix
+# `make` AND a `<target>-cc` program prefix -- none of which the NDK/this box provide on
+# PATH (measured: openssl-src dies in `./Configure` with `Can't locate
+# Locale/Maketext/Simple.pm`). So point both crates at the vcpkg builds instead:
+#   vcpkg install openssl:arm64-android libsodium:arm64-android --overlay-triplets=...
 # (run from the vcpkg root, so the repo's vcpkg.json manifest is not involved and the CI
 # dependency set stays untouched).
-$opensslTriplet = $tripletDir
-if (Test-Path (Join-Path $opensslTriplet 'lib\libssl.a')) {
-    $env:OPENSSL_DIR = $opensslTriplet
-    $env:OPENSSL_STATIC = '1'
-    $env:OPENSSL_NO_VENDOR = '1'
-    $env:OPENSSL_NO_PKG_CONFIG = '1'
-    $env:OPENSSL_NO_VCPKG = '1'
-    "  openssl    : $opensslTriplet (vcpkg, static)"
-}
-else {
-    "  openssl    : vendored build (needs perl + make + a compiler prefix; CI's route)"
-}
-
-# libsodium: same story, libsodium-sys' fallback compiles it from source (a Unix configure).
-# Point it at the vcpkg archive instead:
-#   vcpkg install libsodium:arm64-android --triplet arm64-android --overlay-triplets=...
-# Note the doubled file name: libsodium-sys chooses the library *name* with a HOST cfg
-# (cfg!(target_env = "msvc") -> "libsodium"), so from a Windows host rustc asks the target
-# linker for `liblibsodium.a` while the archive vcpkg builds is `libsodium.a`.
-if (Test-Path (Join-Path $opensslTriplet 'lib\libsodium.a')) {
-    if (-not (Test-Path (Join-Path $opensslTriplet 'lib\liblibsodium.a'))) {
-        Copy-Item (Join-Path $opensslTriplet 'lib\libsodium.a') (Join-Path $opensslTriplet 'lib\liblibsodium.a')
+function Set-NativeLibraryEnv {
+    $ok = $true
+    if (Test-Path (Join-Path $tripletDir 'lib\libssl.a')) {
+        $env:OPENSSL_DIR = $tripletDir
+        $env:OPENSSL_STATIC = '1'
+        $env:OPENSSL_NO_VENDOR = '1'
+        $env:OPENSSL_NO_PKG_CONFIG = '1'
+        $env:OPENSSL_NO_VCPKG = '1'
+        [void](Write-Host "  openssl    : $tripletDir (vcpkg, static)")
     }
-    $env:SODIUM_LIB_DIR = Join-Path $opensslTriplet 'lib'
-    "  libsodium  : $env:SODIUM_LIB_DIR (vcpkg, static)"
+    else {
+        $ok = $false
+        [void](Write-Host "  openssl    : vendored build (needs perl + make + a compiler prefix; CI's route)")
+    }
+    # libsodium: same story, libsodium-sys' fallback compiles it from source (a Unix configure).
+    # Note the doubled file name: libsodium-sys chooses the library *name* with a HOST cfg
+    # (cfg!(target_env = "msvc") -> "libsodium"), so from a Windows host rustc asks the target
+    # linker for `liblibsodium.a` while the archive vcpkg builds is `libsodium.a`.
+    if (Test-Path (Join-Path $tripletDir 'lib\libsodium.a')) {
+        if (-not (Test-Path (Join-Path $tripletDir 'lib\liblibsodium.a'))) {
+            Copy-Item (Join-Path $tripletDir 'lib\libsodium.a') (Join-Path $tripletDir 'lib\liblibsodium.a')
+        }
+        $env:SODIUM_LIB_DIR = Join-Path $tripletDir 'lib'
+        "  libsodium  : $env:SODIUM_LIB_DIR (vcpkg, static)"
+    }
+    else {
+        $ok = $false
+    }
+    return $ok
 }
+[void](Set-NativeLibraryEnv)
 
 # ---- variant (soft / hard) and the stealth feature set ---------------------------------
 Push-Location $Tree
@@ -250,15 +267,23 @@ $variant = if ($branch -eq 'stealth-hard') { 'hard' } else { 'soft' }
 if (-not $KeepBranding) {
     & (Join-Path $Tree 'stealth\strip-assets.ps1') | Out-Null
 }
-$env:RUSTDESK_CARGO_EXTRA_FEATURES = 'stealth'
+$env:HOSTCORE_CARGO_EXTRA_FEATURES = 'stealth'
 # Identity + baked server, through the one helper every stealth build uses: the rust
 # crates read these in their build.rs, and gradle reads the same names
 # (flutter/android/app/build.gradle), so the apk package, the launcher label, the
 # deep-link scheme and the .so file name all come from the same values.
 . (Join-Path $PSScriptRoot 'identity-env.ps1')
-Set-StealthIdentity -App $App -Org $Org -PortBase $PortBase `
+Set-StealthIdentity -App $App -Org $Org -PortBase $PortBase -Docs $Docs `
     -Server $Server -Key $Key -Api $Api -Relay $Relay `
+    -IceServers $IceServers -PunchDomain $PunchDomain -PublicDomain $PublicDomain `
     -AppId $AppId -AppLabel $AppLabel -NativeLib $NativeLib
+
+# Path hygiene (anti-detection layer 4): the .so keeps the source path of every
+# panic site and `file!()` call site, NDK and cargo-registry roots included -
+# `strip` does not touch them, they are plain rodata the log macros print. The
+# cargo ndk runs happen in bash scripts under flutter/, and they inherit this.
+. (Join-Path $PSScriptRoot 'build-flags.ps1')
+Set-StealthRustFlags -Tree $Tree -Triple $m.target | Out-Null
 
 $logdir = Join-Path $Tree 'build\logs'
 New-Item -ItemType Directory -Force -Path $logdir | Out-Null
@@ -301,7 +326,7 @@ if ($Only -in @('all', 'deps')) {
         # copies the Windows desktop leg links against (opus/libvpx/aom/libyuv/libjpeg-turbo).
         # Seen on 2026-12-12: the android leg ran first, the next Windows build then died in
         # magnum-opus' build.rs with `fatal error: 'opus/opus_multistream.h' file not found`,
-        # after the very same tree built rustdesk.exe fine two hours earlier. (`--no-prune` is
+        # after the very same tree built hostcore.exe fine two hours earlier. (`--no-prune` is
         # not a switch of `vcpkg install`; only this environment variable turns pruning off.)
         $env:VCPKG_MANIFEST_PRUNE = '0'
         [void](Step 'deps' "$vcpkg\vcpkg.exe install --triplet $triplet --x-install-root=$vcpkg\installed --overlay-triplets=$overlayDir")
@@ -319,6 +344,35 @@ if ($Only -in @('all', 'deps')) {
     }
     $inc = Join-Path $tripletDir 'include'
     "  vcpkg stage: $inc  files=$((Get-ChildItem $inc -Recurse -File -EA SilentlyContinue | Measure-Object).Count)"
+    # Decide the openssl/libsodium environment *again*: the block above ran before these
+    # installs, and a previous leg (a Windows build in manifest mode) can have pruned this
+    # triplet's packages, which would otherwise send openssl-sys down the vendored path and
+    # die in perl. Re-running it here means a cold vcpkg triplet still builds.
+    if (-not (Set-NativeLibraryEnv)) {
+        throw "openssl/libsodium archives are still missing under $tripletDir\lib after the deps step"
+    }
+}
+
+# The C libraries this build links were compiled by vcpkg on this machine, and
+# `--remap-path-prefix` cannot reach a path that is already inside their object files:
+# measured in the apk of 2026-12-12, 117 distinct `D:/vcpkg/buildtrees/...` runs inside
+# libhostcore.so came from these archives, not from our own compile. Patch them in place
+# before linking -- the replacement is length preserving, so the archives and their index
+# stay valid, and a second run reports nothing to do.
+if ($Only -in @('all', 'lib', 'apk')) {
+    # python writes its report to stderr; under $ErrorActionPreference=Stop the first
+    # stderr line from a native command is a terminating error, so relax it for this call
+    # and judge the helper by its exit code.
+    $py = Resolve-Python
+    $arch = Join-Path $PSScriptRoot 'av-archive.py'
+    "  archive path patch: $tripletDir"
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $py $arch --apply --dir $tripletDir --tree $Tree 2>&1 |
+        ForEach-Object { "     | $_" }
+    $archCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($archCode -ne 0) { throw "av-archive failed (exit $archCode)" }
 }
 
 # ---- 2. the rust core, then stage the .so where the android build picks it up ----------
@@ -335,13 +389,13 @@ if ($Only -in @('all', 'lib')) {
         }
     }
     [void](Step 'lib' "call `"$bash`" -c ""cd '$($Tree.Replace('\','/'))' && ./$($m.lib)""")
-    $so = Join-Path $Tree "target\$($m.target)\release\liblibrustdesk.so"
+    $so = Join-Path $Tree "target\$($m.target)\release\libhostcore.so"
     if (-not (Test-Path $so)) { throw "cargo ndk finished but $so is missing" }
     $jni = Join-Path $Tree "flutter\android\app\src\main\jniLibs\$Abi"
     New-Item -ItemType Directory -Force -Path $jni | Out-Null
     # The cargo library keeps its own name (the desktop builds link against it), but the
     # archive inside the apk must not be called after the product: `ffi.kt` loads whatever
-    # `BuildConfig.NATIVE_LIB` says, which gradle takes from RUSTDESK_STEALTH_NATIVE_LIB.
+    # `BuildConfig.NATIVE_LIB` says, which gradle takes from HOSTCORE_STEALTH_NATIVE_LIB.
     # Any earlier name is dropped, or it gets packaged next to the new one.
     Get-ChildItem $jni -Filter '*.so' -EA SilentlyContinue |
         Where-Object { $_.Name -ne "libc++_shared.so" -and $_.Name -ne "lib$NativeLib.so" } |

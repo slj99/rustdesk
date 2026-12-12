@@ -1,6 +1,6 @@
-import 'package:flutter_hbb/common.dart';
-import 'package:flutter_hbb/consts.dart';
-import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:hostcore_app/common.dart';
+import 'package:hostcore_app/consts.dart';
+import 'package:hostcore_app/models/platform_model.dart';
 
 class PrinterOptions {
   String action;

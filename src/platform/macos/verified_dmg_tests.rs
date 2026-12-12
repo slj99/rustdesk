@@ -60,9 +60,9 @@ fn extract_verified_dmg(verified_dmg: &VerifiedDmg, target_dir: &str) -> ResultT
 #[test]
 fn verified_dmg_extracts_from_named_copy() {
     let test_dir = std::env::temp_dir().join(format!(
-        "rustdesk-verified-dmg-extract-test-{}-{}",
+        "hostcore-verified-dmg-extract-test-{}-{}",
         std::process::id(),
-        hbb_common::rand::random::<u64>()
+        hostbase::rand::random::<u64>()
     ));
     std::fs::create_dir_all(&test_dir).unwrap();
     let dmg_path = create_test_dmg(&test_dir);
@@ -88,9 +88,9 @@ fn verified_dmg_extracts_from_named_copy() {
 #[test]
 fn verified_dmg_guard_ejects_on_drop() {
     let test_dir = std::env::temp_dir().join(format!(
-        "rustdesk-verified-dmg-eject-test-{}-{}",
+        "hostcore-verified-dmg-eject-test-{}-{}",
         std::process::id(),
-        hbb_common::rand::random::<u64>()
+        hostbase::rand::random::<u64>()
     ));
     let dmg_path = create_test_dmg(&test_dir);
     let guard = attach_dmg(&dmg_path.to_string_lossy()).unwrap();
@@ -116,9 +116,9 @@ fn verified_dmg_guard_ejects_on_drop() {
 #[test]
 fn verified_dmg_rejects_replaced_path() {
     let test_dir = std::env::temp_dir().join(format!(
-        "rustdesk-verified-dmg-replacement-test-{}-{}",
+        "hostcore-verified-dmg-replacement-test-{}-{}",
         std::process::id(),
-        hbb_common::rand::random::<u64>()
+        hostbase::rand::random::<u64>()
     ));
     let dmg_path = create_test_dmg(&test_dir.join("trusted"));
     let mut dmg_file = std::fs::File::open(&dmg_path).unwrap();
@@ -140,9 +140,9 @@ fn verified_dmg_rejects_replaced_path() {
 #[test]
 fn verified_dmg_rejects_in_place_mutation() {
     let test_dir = std::env::temp_dir().join(format!(
-        "rustdesk-verified-dmg-mutation-test-{}-{}",
+        "hostcore-verified-dmg-mutation-test-{}-{}",
         std::process::id(),
-        hbb_common::rand::random::<u64>()
+        hostbase::rand::random::<u64>()
     ));
     let dmg_path = create_test_dmg(&test_dir);
     let mut dmg_file = std::fs::File::open(&dmg_path).unwrap();
@@ -166,7 +166,7 @@ fn verified_dmg_rejects_in_place_mutation() {
 #[test]
 fn verified_dmg_rejects_sha256_mismatch() {
     let file_path =
-        std::env::temp_dir().join(format!("rustdesk-verified-dmg-test-{}", std::process::id()));
+        std::env::temp_dir().join(format!("hostcore-verified-dmg-test-{}", std::process::id()));
     std::fs::write(&file_path, b"rustdesk").unwrap();
     let result = copy_and_verify_dmg_file(
         &file_path.to_string_lossy(),
@@ -181,7 +181,7 @@ fn verified_dmg_rejects_sha256_mismatch() {
 #[test]
 fn verified_dmg_rejects_symlink() {
     let test_dir = std::env::temp_dir().join(format!(
-        "rustdesk-verified-dmg-symlink-test-{}",
+        "hostcore-verified-dmg-symlink-test-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&test_dir);

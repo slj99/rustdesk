@@ -1,4 +1,4 @@
-use hbb_common::thiserror;
+use hostbase::thiserror;
 
 #[cfg(test)]
 pub(crate) mod allocation_tests;

@@ -31,6 +31,16 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTT
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 
+# The application name the runner shows before it asks the library for the real one
+# (window titles, the service-control message box). A stealth build passes its own
+# identity in the environment, so the executable it produces carries that name and
+# never upstream's; an ordinary build keeps the historical value.
+if(DEFINED ENV{HOSTCORE_STEALTH_APP_NAME})
+  target_compile_definitions(${BINARY_NAME} PRIVATE "RUNNER_APP_NAME=L\"$ENV{HOSTCORE_STEALTH_APP_NAME}\"")
+else()
+  target_compile_definitions(${BINARY_NAME} PRIVATE "RUNNER_APP_NAME=L\"RustDesk\"")
+endif()
+
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)

@@ -6,8 +6,8 @@ use crate::{
     platform::is_installed,
 };
 #[cfg(windows)]
-use hbb_common::tokio;
-use hbb_common::{anyhow::anyhow, bail, lazy_static, tokio::sync::oneshot, ResultType};
+use hostbase::tokio;
+use hostbase::{anyhow::anyhow, bail, lazy_static, tokio::sync::oneshot, ResultType};
 use serde_derive::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -244,7 +244,7 @@ pub fn prepare_virtual_display(
                     tx.is_closed()
                 });
             if let Err(Err(error)) = tx.send(result) {
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     LOG_INTERVAL,
                     debug,
                     "Privacy mode preparation ended after cancellation: {}",
@@ -312,7 +312,7 @@ async fn turn_on_privacy_async(
     // Wait at most 7.5 seconds for the result.
     // Because it may take a long time to turn on the privacy mode with amyuni idd.
     // Some laptops may take time to plug in a virtual display.
-    match hbb_common::timeout(7500, rx).await {
+    match hostbase::timeout(7500, rx).await {
         Ok(res) => match res {
             Ok(res) => res,
             Err(e) => Some(Err(anyhow!(e.to_string()))),
@@ -392,7 +392,7 @@ pub(crate) fn close_other_remote_connections_for_privacy(owner_id: i32) {
             continue;
         }
         if let Err(err) = connection.sender.send(crate::ipc::Data::Close) {
-            hbb_common::log::debug!(
+            hostbase::log::debug!(
                 "Failed to close connection {} for privacy mode: {}",
                 connection.conn_id,
                 err

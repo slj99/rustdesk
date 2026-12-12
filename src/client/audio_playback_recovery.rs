@@ -1,7 +1,7 @@
 use super::{AudioDecoder, AudioFormat, AudioHandler, MediaData, Mono, Stereo};
 use cpal::StreamError;
 use crossbeam_queue::SegQueue;
-use hbb_common::{log, tokio::time::Instant, ResultType};
+use hostbase::{log, tokio::time::Instant, ResultType};
 use std::{
     sync::{atomic::Ordering, mpsc, Arc},
     time::Duration,

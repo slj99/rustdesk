@@ -2,7 +2,7 @@
 use arboard::{ClipboardData, ClipboardFormat};
 #[cfg(target_os = "linux")]
 use arboard::{LinuxClipboardKind, SetExtLinux};
-use hbb_common::{bail, log, ResultType};
+use hostbase::{bail, log, ResultType};
 use base::message_proto::*;
 use std::{
     sync::{Arc, Mutex},
@@ -19,14 +19,14 @@ pub const OPTION_ALLOW_SYNC_CLIPBOARD_BETWEEN_SESSIONS: &str =
 
 #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
 pub fn is_sync_clipboard_between_sessions_enabled() -> bool {
-    hbb_common::config::option2bool(
+    hostbase::config::option2bool(
         OPTION_ALLOW_SYNC_CLIPBOARD_BETWEEN_SESSIONS,
-        &hbb_common::config::LocalConfig::get_option(OPTION_ALLOW_SYNC_CLIPBOARD_BETWEEN_SESSIONS),
+        &hostbase::config::LocalConfig::get_option(OPTION_ALLOW_SYNC_CLIPBOARD_BETWEEN_SESSIONS),
     )
 }
 
 // This format is used to store the flag in the clipboard.
-const RUSTDESK_CLIPBOARD_OWNER_FORMAT: &'static str = "dyn.com.rustdesk.owner";
+const HOSTCORE_CLIPBOARD_OWNER_FORMAT: &'static str = "dyn.com.hostcore.owner";
 
 // Add special format for Excel XML Spreadsheet
 const CLIPBOARD_FORMAT_EXCEL_XML_SPREADSHEET: &'static str = "XML Spreadsheet";
@@ -68,7 +68,7 @@ const SUPPORTED_FORMATS: &[ClipboardFormat] = &[
     #[cfg(feature = "unix-file-copy-paste")]
     ClipboardFormat::FileUrl,
     ClipboardFormat::Special(CLIPBOARD_FORMAT_EXCEL_XML_SPREADSHEET),
-    ClipboardFormat::Special(RUSTDESK_CLIPBOARD_OWNER_FORMAT),
+    ClipboardFormat::Special(HOSTCORE_CLIPBOARD_OWNER_FORMAT),
 ];
 
 #[cfg(not(target_os = "android"))]
@@ -125,7 +125,7 @@ pub fn is_file_url_set_by_rustdesk(url: &Vec<String>) -> bool {
     url.iter()
         .next()
         .map(|s| {
-            for prefix in &["file:///tmp/.rustdesk_", "//tmp/.rustdesk_"] {
+            for prefix in &["file:///tmp/.hostcore_", "//tmp/.hostcore_"] {
                 if s.starts_with(prefix) {
                     return s[prefix.len()..].parse::<uuid::Uuid>().is_ok();
                 }
@@ -233,7 +233,7 @@ pub fn check_clipboard_cm() -> ResultType<MultiClipboards> {
                 *ctx = Some(x);
             }
             Err(e) => {
-                hbb_common::bail!("Failed to create clipboard context: {}", e);
+                hostbase::bail!("Failed to create clipboard context: {}", e);
             }
         }
     }
@@ -242,7 +242,7 @@ pub fn check_clipboard_cm() -> ResultType<MultiClipboards> {
         let clipboards = proto::create_multi_clipboards(content);
         Ok(clipboards)
     } else {
-        hbb_common::bail!("Failed to create clipboard context");
+        hostbase::bail!("Failed to create clipboard context");
     }
 }
 
@@ -282,7 +282,7 @@ fn do_update_clipboard_(mut to_update_data: Vec<ClipboardData>, side: ClipboardS
 #[cfg(not(target_os = "android"))]
 fn append_owner_marker(mut data: Vec<ClipboardData>, side: ClipboardSide) -> Vec<ClipboardData> {
     let marker = ClipboardData::Special((
-        RUSTDESK_CLIPBOARD_OWNER_FORMAT.to_owned(),
+        HOSTCORE_CLIPBOARD_OWNER_FORMAT.to_owned(),
         side.get_owner_data(),
     ));
     // The Windows setter stops at the first format it fails to write, so a marker placed
@@ -416,7 +416,7 @@ impl ClipboardContext {
         if !force {
             for c in data.iter() {
                 if let ClipboardData::Special((s, d)) = c {
-                    if s == RUSTDESK_CLIPBOARD_OWNER_FORMAT && side.is_owner(d) {
+                    if s == HOSTCORE_CLIPBOARD_OWNER_FORMAT && side.is_owner(d) {
                         return Ok(vec![]);
                     }
                 }
@@ -425,7 +425,7 @@ impl ClipboardContext {
         Ok(data
             .into_iter()
             .filter(|c| match c {
-                ClipboardData::Special((s, _)) => s != RUSTDESK_CLIPBOARD_OWNER_FORMAT,
+                ClipboardData::Special((s, _)) => s != HOSTCORE_CLIPBOARD_OWNER_FORMAT,
                 // Skip synchronizing empty text to the remote clipboard
                 ClipboardData::Text(text) => !text.is_empty(),
                 _ => true,
@@ -442,7 +442,7 @@ impl ClipboardContext {
         let data = self.get_formats_filter(
             &[
                 ClipboardFormat::FileUrl,
-                ClipboardFormat::Special(RUSTDESK_CLIPBOARD_OWNER_FORMAT),
+                ClipboardFormat::Special(HOSTCORE_CLIPBOARD_OWNER_FORMAT),
             ],
             side,
             force,
@@ -527,7 +527,7 @@ impl ClipboardContext {
                 #[cfg(target_os = "macos")]
                 let is_kde_x11 = false;
                 let clear_holder_text = if is_kde_x11 {
-                    "RustDesk placeholder to clear the file clipboard"
+                    "placeholder to clear the file clipboard"
                 } else {
                     ""
                 }
@@ -536,7 +536,7 @@ impl ClipboardContext {
                     .set_formats(&[
                         ClipboardData::Text(clear_holder_text),
                         ClipboardData::Special((
-                            RUSTDESK_CLIPBOARD_OWNER_FORMAT.to_owned(),
+                            HOSTCORE_CLIPBOARD_OWNER_FORMAT.to_owned(),
                             side.get_owner_data(),
                         )),
                     ])
@@ -547,11 +547,11 @@ impl ClipboardContext {
 }
 
 pub fn is_support_multi_clipboard(peer_version: &str, peer_platform: &str) -> bool {
-    use hbb_common::get_version_number;
+    use hostbase::get_version_number;
     if get_version_number(peer_version) < get_version_number("1.3.0") {
         return false;
     }
-    if ["", &hbb_common::whoami::Platform::Ios.to_string()].contains(&peer_platform) {
+    if ["", &hostbase::whoami::Platform::Ios.to_string()].contains(&peer_platform) {
         return false;
     }
     if "Android" == peer_platform && get_version_number(peer_version) < get_version_number("1.3.3")
@@ -638,7 +638,7 @@ pub use proto::get_msg_if_not_support_multi_clip;
 mod proto {
     #[cfg(not(target_os = "android"))]
     use arboard::ClipboardData;
-    use hbb_common::{
+    use hostbase::{
         compress::{compress as compress_func, decompress},
     };
     use base::message_proto::{Clipboard, ClipboardFormat, Message, MultiClipboards};
@@ -848,10 +848,10 @@ mod rgba_tests {
 
 #[cfg(target_os = "android")]
 pub fn handle_msg_clipboard(mut cb: Clipboard) {
-    use hbb_common::protobuf::Message;
+    use hostbase::protobuf::Message;
 
     if cb.compress {
-        cb.content = bytes::Bytes::from(hbb_common::compress::decompress(&cb.content));
+        cb.content = bytes::Bytes::from(hostbase::compress::decompress(&cb.content));
     }
     let multi_clips = MultiClipboards {
         clipboards: vec![cb],
@@ -864,11 +864,11 @@ pub fn handle_msg_clipboard(mut cb: Clipboard) {
 
 #[cfg(target_os = "android")]
 pub fn handle_msg_multi_clipboards(mut mcb: MultiClipboards) {
-    use hbb_common::protobuf::Message;
+    use hostbase::protobuf::Message;
 
     for cb in mcb.clipboards.iter_mut() {
         if cb.compress {
-            cb.content = bytes::Bytes::from(hbb_common::compress::decompress(&cb.content));
+            cb.content = bytes::Bytes::from(hostbase::compress::decompress(&cb.content));
         }
     }
     if let Ok(bytes) = mcb.write_to_bytes() {
@@ -881,7 +881,7 @@ pub fn get_clipboards_msg(client: bool) -> Option<Message> {
     let mut clipboards = scrap::android::ffi::get_clipboards(client)?;
     let mut msg = Message::new();
     for c in &mut clipboards.clipboards {
-        let compressed = hbb_common::compress::compress(&c.content);
+        let compressed = hostbase::compress::compress(&c.content);
         let compress = compressed.len() < c.content.len();
         if compress {
             c.content = compressed.into();
@@ -899,8 +899,8 @@ pub fn get_clipboards_msg(client: bool) -> Option<Message> {
 pub mod clipboard_listener {
     use clipboard_master::{CallbackResult, ClipboardHandler, Master, Shutdown};
     #[cfg(target_os = "linux")]
-    use hbb_common::tokio::sync::watch;
-    use hbb_common::{bail, log, ResultType};
+    use hostbase::tokio::sync::watch;
+    use hostbase::{bail, log, ResultType};
     use std::{
         collections::HashMap,
         io,

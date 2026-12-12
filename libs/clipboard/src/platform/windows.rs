@@ -10,7 +10,7 @@ use crate::{
     ProgressPercent, ResultType, ERR_CODE_INVALID_PARAMETER, ERR_CODE_SEND_MSG,
     ERR_CODE_SERVER_FUNCTION_NONE, VEC_MSG_CHANNEL,
 };
-use hbb_common::{allow_err, log};
+use hostbase::{allow_err, log};
 use std::{
     boxed::Box,
     ffi::{CStr, CString},

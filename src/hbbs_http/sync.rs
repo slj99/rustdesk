@@ -6,7 +6,7 @@ use std::{
 
 #[cfg(not(any(target_os = "ios")))]
 use crate::{common::API_LOG_INTERVAL, ui_interface::get_builtin_option, Connection};
-use hbb_common::{
+use hostbase::{
     config::{self, Config, LocalConfig},
     log,
     tokio::{self, sync::broadcast, time::Instant},
@@ -100,7 +100,7 @@ impl InfoUploaded {
 #[cfg(not(any(target_os = "ios")))]
 #[tokio::main(flavor = "current_thread")]
 async fn start_hbbs_sync_async() {
-    let mut interval = crate::rustdesk_interval(tokio::time::interval_at(
+    let mut interval = crate::hostcore_interval(tokio::time::interval_at(
         Instant::now() + TIME_CONN,
         TIME_CONN,
     ));
@@ -147,7 +147,7 @@ async fn start_hbbs_sync_async() {
                 if need_upload {
                     v["version"] = json!(crate::VERSION);
                     v["id"] = json!(id);
-                    v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
+                    v["uuid"] = json!(crate::encode64(hostbase::get_uuid()));
                     let ab_name = Config::get_option(keys::OPTION_PRESET_ADDRESS_BOOK_NAME);
                     if !ab_name.is_empty() {
                         v[keys::OPTION_PRESET_ADDRESS_BOOK_NAME] = json!(ab_name);
@@ -196,7 +196,7 @@ async fn start_hbbs_sync_async() {
                         hasher.update(url.as_bytes());
                         hasher.update(&v.as_bytes());
                         let res = hasher.finalize();
-                        hash = hbb_common::base64::encode(&res[..]);
+                        hash = hostbase::base64::encode(&res[..]);
                         let old_hash = config::Status::get("sysinfo_hash");
                         let ver = config::Status::get("sysinfo_ver"); // sysinfo_ver is the version of sysinfo on server's side
                         if hash == old_hash {
@@ -246,8 +246,8 @@ async fn start_hbbs_sync_async() {
                 last_sent = Some((url.clone(), Instant::now()));
                 let mut v = Value::default();
                 v["id"] = json!(id);
-                v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
-                v["ver"] = json!(hbb_common::get_version_number(crate::VERSION));
+                v["uuid"] = json!(crate::encode64(hostbase::get_uuid()));
+                v["ver"] = json!(hostbase::get_version_number(crate::VERSION));
                 if !conns.is_empty() {
                     v["conns"] = json!(conns);
                 }
@@ -255,7 +255,7 @@ async fn start_hbbs_sync_async() {
                 v["modified_at"] = json!(modified_at);
                 let response = crate::post_request(url, v.to_string(), "").await;
                 if let Err(err) = &response {
-                    hbb_common::throttled_log!(API_LOG_INTERVAL, warn, "Heartbeat failed: {err:?}");
+                    hostbase::throttled_log!(API_LOG_INTERVAL, warn, "Heartbeat failed: {err:?}");
                 }
                 if let Ok(s) = response {
                     if let Ok(mut rsp) = serde_json::from_str::<HashMap::<&str, Value>>(&s) {
@@ -278,7 +278,7 @@ async fn start_hbbs_sync_async() {
                                 #[cfg(all(target_os = "linux", feature = "drm"))]
                                 crate::platform::linux::sync_drm_capture_to_service(drm_capture_was_on).await;
                                 if let Err(error) = result {
-                                    hbb_common::throttled_log!(API_LOG_INTERVAL, error, "Strategy update rejected: {error}");
+                                    hostbase::throttled_log!(API_LOG_INTERVAL, error, "Strategy update rejected: {error}");
                                     continue;
                                 }
                                 log::info!("strategy updated");
@@ -348,7 +348,7 @@ fn filter_config_options(options: &mut HashMap<String, String>) {
         .filter(|key| options.contains_key(*key))
         .collect();
     if !rejected.is_empty() {
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             crate::common::API_LOG_INTERVAL,
             warn,
             "Rejected heartbeat strategy options: {rejected:?}"
@@ -359,7 +359,7 @@ fn filter_config_options(options: &mut HashMap<String, String>) {
 
 async fn handle_config_options(
     mut config_options: HashMap<String, String>,
-) -> hbb_common::ResultType<()> {
+) -> hostbase::ResultType<()> {
     filter_config_options(&mut config_options);
     let mut options = Config::get_options();
     let default_settings = config::DEFAULT_SETTINGS.read().unwrap().clone();
@@ -418,10 +418,10 @@ pub fn register_switch_grant(switch_uuid: String) {
         if api_server.is_empty() || crate::is_public(&api_server) {
             return;
         }
-        use hbb_common::sodiumoxide::crypto::{hash::sha256, sign};
+        use hostbase::sodiumoxide::crypto::{hash::sha256, sign};
         let switch_code = crate::encode64(sha256::hash(switch_uuid.as_bytes()).0);
         let switch_code_verifier = switch_code_verifier(&switch_code);
-        let timestamp = (hbb_common::get_time() / 1000).to_string();
+        let timestamp = (hostbase::get_time() / 1000).to_string();
         let id = Config::get_id();
         let kp = Config::get_key_pair();
         let Some(sk) = sign::SecretKey::from_slice(&kp.0) else {
@@ -481,7 +481,7 @@ pub fn register_switch_grant(switch_uuid: String) {
 #[cfg(feature = "flutter")]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn switch_code_verifier(switch_code: &str) -> String {
-    use hbb_common::sodiumoxide::crypto::hash::sha256;
+    use hostbase::sodiumoxide::crypto::hash::sha256;
 
     let prefix = b"switch-grant-verifier\0";
     let mut msg = Vec::with_capacity(prefix.len() + switch_code.len());

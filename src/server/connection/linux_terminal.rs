@@ -1,5 +1,5 @@
 use super::TerminalUserToken;
-use hbb_common::ResultType;
+use hostbase::ResultType;
 
 pub(super) const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 const DESKTOP_REQUIRED: &str = "Remote terminal access requires an active desktop session";
@@ -16,7 +16,7 @@ fn apply_session_check(
         Ok(true) => None,
         Ok(false) => Some(DESKTOP_REQUIRED),
         Err(err) => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 LOG_INTERVAL,
                 warn,
                 "Could not verify the root terminal session: {err:#}"
@@ -44,7 +44,7 @@ mod tests {
         assert!(token.is_none());
 
         let mut token = Some(TerminalUserToken::SelfUser);
-        let fault = Err(hbb_common::anyhow::anyhow!("logind unavailable"));
+        let fault = Err(hostbase::anyhow::anyhow!("logind unavailable"));
         assert_eq!(
             apply_session_check(&mut token, fault),
             Some("Failed to get user token.")

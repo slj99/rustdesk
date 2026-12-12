@@ -240,7 +240,7 @@ fn dup_to_drm_conn(stream: &Connection) -> ResultType<DrmConn> {
     let raw = stream.inner.get_ref().as_raw_fd();
     // F_DUPFD_CLOEXEC, not dup(): `dup` never copies close-on-exec, and this process forks (the
     // `loginctl` lookup), so an already-authorized `_drm` socket would leak into children.
-    let dup = unsafe { hbb_common::libc::fcntl(raw, hbb_common::libc::F_DUPFD_CLOEXEC, 0) };
+    let dup = unsafe { hostbase::libc::fcntl(raw, hostbase::libc::F_DUPFD_CLOEXEC, 0) };
     if dup < 0 {
         return Err(std::io::Error::last_os_error().into());
     }
@@ -321,7 +321,7 @@ fn primary_rotation(device: &str, crtc_id: u32) -> Option<u32> {
         }
         Some(_) => {}
         None => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 std::time::Duration::from_secs(600),
                 debug,
                 "drm: crtc {crtc_id} ({device:?}): plane rotation unreadable; sized as unrotated"
@@ -564,7 +564,7 @@ fn drm_enumerate_settled(reason: &str) -> Vec<DrmDisplayInfo> {
     use std::sync::atomic::Ordering;
 
     let (displays, undriven) = drm_enumerate_all_displays();
-    if !hbb_common::config::Config::get_bool_option(OPTION_ENABLE_DRM_DISPLAY_WAKE) {
+    if !hostbase::config::Config::get_bool_option(OPTION_ENABLE_DRM_DISPLAY_WAKE) {
         if !undriven.is_empty() {
             log::info!(
                 "drm: {} connected display(s) have no CRTC ({reason}), but the display wake is \
@@ -727,7 +727,7 @@ fn uevent_is_drm_change(msg: &[u8]) -> bool {
 
 /// Refresh the display cache on DRM hotplug uevents (raw NETLINK_KOBJECT_UEVENT, no libudev).
 fn drm_udev_listener() {
-    use hbb_common::libc;
+    use hostbase::libc;
 
     let sock = unsafe {
         libc::socket(
@@ -960,7 +960,7 @@ async fn handle_drm_conn(stream: Connection) -> ResultType<()> {
     let wake = match conn.recv_msg_timeout2(3_000).await {
         Some(Ok((Data::DrmHello { wake }, _fd))) => wake,
         Some(Ok((_, _fd))) => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 std::time::Duration::from_secs(5),
                 info,
                 "drm: peer did not open with DrmHello; closing"
@@ -1554,7 +1554,7 @@ struct DrmCmsgBuf([u8; DRM_CMSG_CAP]);
 /// One non-blocking `sendmsg`; the cmsg is attached ONLY when fds are present (-1 fails the call).
 /// SAFETY: `fd` a valid open socket fd, `buf` a readable slice, every `pass_fds` entry a valid open fd.
 unsafe fn drm_sendmsg(fd: RawFd, buf: &[u8], pass_fds: &[RawFd]) -> std::io::Result<usize> {
-    use hbb_common::libc;
+    use hostbase::libc;
     let mut iov = libc::iovec {
         iov_base: buf.as_ptr() as *mut libc::c_void,
         iov_len: buf.len(),
@@ -1597,7 +1597,7 @@ unsafe fn drm_sendmsg(fd: RawFd, buf: &[u8], pass_fds: &[RawFd]) -> std::io::Res
 /// One non-blocking `recvmsg`: keeps the SCM_RIGHTS fds in order, rejects MSG_CTRUNC.
 /// SAFETY: `fd` must be a valid open socket fd; `buf` a valid writable slice.
 unsafe fn drm_recvmsg(fd: RawFd, buf: &mut [u8]) -> std::io::Result<(usize, Vec<OwnedFd>)> {
-    use hbb_common::libc;
+    use hostbase::libc;
     let mut iov = libc::iovec {
         iov_base: buf.as_mut_ptr() as *mut libc::c_void,
         iov_len: buf.len(),
@@ -1698,7 +1698,7 @@ async fn drm_read_full(
     want_cmsg: bool,
     progress: &mut bool,
 ) -> ResultType<Vec<OwnedFd>> {
-    use hbb_common::libc;
+    use hostbase::libc;
     let mut off = 0usize;
     let mut got: Vec<OwnedFd> = Vec::new();
     while off < buf.len() {
@@ -1871,7 +1871,7 @@ impl DrmConn {
 #[cfg(test)]
 mod drm_pacing_tests {
     use super::*;
-    use hbb_common::tokio;
+    use hostbase::tokio;
 
     /// An ack is one credit, as an older producer counts it, and a new one reads the demand from it.
     #[tokio::test]
@@ -1910,8 +1910,8 @@ mod drm_pacing_tests {
 #[cfg(test)]
 mod drm_conn_tests {
     use super::*;
-    use hbb_common::libc;
-    use hbb_common::tokio::{self, io::AsyncWriteExt};
+    use hostbase::libc;
+    use hostbase::tokio::{self, io::AsyncWriteExt};
     use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 
     fn pipe() -> (OwnedFd, OwnedFd) {

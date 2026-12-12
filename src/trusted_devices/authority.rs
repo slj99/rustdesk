@@ -1,9 +1,9 @@
 use super::{Ticket, TOKEN_BYTES};
-use hbb_common::{bail, get_time, sodiumoxide::utils, ResultType};
+use hostbase::{bail, get_time, sodiumoxide::utils, ResultType};
 use serde_derive::{Deserialize, Serialize};
 
 #[derive(Debug)]
-pub struct Unavailable(pub hbb_common::anyhow::Error);
+pub struct Unavailable(pub hostbase::anyhow::Error);
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -1,7 +1,7 @@
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::clipboard::{update_clipboard, ClipboardSide};
 use base::message_proto::*;
-use hbb_common::ResultType;
+use hostbase::ResultType;
 use std::sync::Mutex;
 
 lazy_static::lazy_static! {
@@ -118,9 +118,9 @@ mod tests {
             .unwrap()
             .as_nanos();
         let missing_parent = std::env::temp_dir()
-            .join(format!("rustdesk-screenshot-missing-parent-{unique}"))
+            .join(format!("hostcore-screenshot-missing-parent-{unique}"))
             .join("screenshot.png");
-        let valid_path = std::env::temp_dir().join(format!("rustdesk-screenshot-{unique}.png"));
+        let valid_path = std::env::temp_dir().join(format!("hostcore-screenshot-{unique}.png"));
 
         let error = screenshot.handle_screenshot(format!("0:{}", missing_parent.display()));
 

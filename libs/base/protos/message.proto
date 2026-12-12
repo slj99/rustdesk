@@ -1,5 +1,5 @@
 syntax = "proto3";
-package hbb;
+package wire;
 
 message EncodedVideoFrame {
   bytes data = 1;

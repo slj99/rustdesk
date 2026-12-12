@@ -1,7 +1,7 @@
-use hbb_common::ResultType;
-// Kept in hbb_common because `config::patch()` needs the shell lookup; re-exported
+use hostbase::ResultType;
+// Kept in hostbase because `config::patch()` needs the shell lookup; re-exported
 // here so the long-standing `platform::linux::CMD_SH` paths are unchanged.
-pub use hbb_common::sh::{run_cmds_trim_newline, CMD_LOGINCTL, CMD_PS, CMD_SH};
+pub use hostbase::sh::{run_cmds_trim_newline, CMD_LOGINCTL, CMD_PS, CMD_SH};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -93,7 +93,7 @@ const INVALID_SESSION: &str = "4294967295";
 
 pub fn get_display_server() -> String {
     // Check for forced display server environment variable first
-    if let Ok(forced_display) = std::env::var("RUSTDESK_FORCED_DISPLAY_SERVER") {
+    if let Ok(forced_display) = std::env::var("HOSTCORE_FORCED_DISPLAY_SERVER") {
         return forced_display;
     }
 
@@ -309,7 +309,7 @@ pub fn system_message(title: &str, msg: &str, forever: bool) -> ResultType<()> {
             return Ok(());
         }
     }
-    hbb_common::bail!("failed to post system message");
+    hostbase::bail!("failed to post system message");
 }
 
 #[derive(Debug, Clone, serde_derive::Serialize, serde_derive::Deserialize)]

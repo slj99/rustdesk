@@ -16,10 +16,10 @@ use base::{
 #[cfg(target_os = "windows")]
 use clipboard::ContextSend;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use hbb_common::tokio::sync::mpsc::unbounded_channel;
+use hostbase::tokio::sync::mpsc::unbounded_channel;
 #[cfg(target_os = "windows")]
-use hbb_common::tokio::sync::Mutex as TokioMutex;
-use hbb_common::{
+use hostbase::tokio::sync::Mutex as TokioMutex;
+use hostbase::{
     allow_err, bail,
     config::{option2bool, Config},
     log,
@@ -485,8 +485,8 @@ pub fn switch_back(id: i32) {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl<T: InvokeUiCM> IpcTaskRunner<T> {
     async fn run(&mut self) {
-        use hbb_common::config::LocalConfig;
-        use hbb_common::tokio::time::{self, Duration, Instant};
+        use hostbase::config::LocalConfig;
+        use hostbase::tokio::time::{self, Duration, Instant};
 
         const MILLI5: Duration = Duration::from_millis(5);
         const SEC30: Duration = Duration::from_secs(30);
@@ -495,7 +495,7 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
         let mut write_jobs: Vec<fs::TransferJob> = Vec::new();
         // File timer for processing read_jobs
         let mut file_timer =
-            crate::rustdesk_interval(time::interval_at(Instant::now() + SEC30, SEC30));
+            crate::hostcore_interval(time::interval_at(Instant::now() + SEC30, SEC30));
 
         #[cfg(target_os = "windows")]
         let is_authorized = self.cm.is_authorized(self.conn_id);
@@ -617,7 +617,7 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                     // This ensures new jobs start processing without waiting for the slow 30s timer.
                                     // Deactivation (back to 30s) happens in tick handler when jobs are exhausted.
                                     if !self.read_jobs.is_empty() {
-                                        file_timer = crate::rustdesk_interval(time::interval(MILLI5));
+                                        file_timer = crate::hostcore_interval(time::interval(MILLI5));
                                     }
                                     let log = fs::serialize_transfer_jobs(&write_jobs);
                                     self.cm.ui_handler.file_transfer_log("transfer", &log);
@@ -805,7 +805,7 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                         let log = fs::serialize_transfer_jobs(&self.read_jobs);
                         self.cm.ui_handler.file_transfer_log("transfer", &log);
                     } else {
-                        file_timer = crate::rustdesk_interval(time::interval_at(Instant::now() + SEC30, SEC30));
+                        file_timer = crate::hostcore_interval(time::interval_at(Instant::now() + SEC30, SEC30));
                     }
                 }
             }
@@ -972,7 +972,7 @@ pub async fn start_listen<T: InvokeUiCM>(
         if let Err(error) = job.cancel_document().await {
             const CLEANUP_ERROR_LOG_INTERVAL: std::time::Duration =
                 std::time::Duration::from_secs(60);
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 CLEANUP_ERROR_LOG_INTERVAL,
                 warn,
                 "Failed to clean up document transfer {} on disconnect: {}",
@@ -1149,7 +1149,7 @@ async fn handle_fs(
                 if let Err(error) = job.cancel_document().await {
                     const CLEANUP_ERROR_LOG_INTERVAL: std::time::Duration =
                         std::time::Duration::from_secs(60);
-                    hbb_common::throttled_log!(
+                    hostbase::throttled_log!(
                         CLEANUP_ERROR_LOG_INTERVAL,
                         warn,
                         "Failed to clean up document transfer {}: {}",
@@ -1213,7 +1213,7 @@ async fn handle_fs(
                                 is_write_need_confirmation(is_resume, &path, &digest)
                             })
                             .await
-                            .map_err(hbb_common::anyhow::Error::from)
+                            .map_err(hostbase::anyhow::Error::from)
                             .and_then(|result| result)
                         } else {
                             is_write_need_confirmation(is_resume, &path, &digest)
@@ -1843,7 +1843,7 @@ mod tests {
 
     use crate::ipc::Data;
     use base::message_proto::{FileDirectory, Message};
-    use hbb_common::tokio::{runtime::Runtime, sync::mpsc::unbounded_channel};
+    use hostbase::tokio::{runtime::Runtime, sync::mpsc::unbounded_channel};
     use std::fs;
 
     #[test]
@@ -1852,7 +1852,7 @@ mod tests {
         let rt = Runtime::new().unwrap();
         rt.block_on(async {
             let (tx, mut rx) = unbounded_channel();
-            let dir = std::env::temp_dir().join("rustdesk_read_all_test");
+            let dir = std::env::temp_dir().join("hostcore_read_all_test");
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("test.txt"), b"hello").unwrap();
@@ -1878,7 +1878,7 @@ mod tests {
         let rt = Runtime::new().unwrap();
         rt.block_on(async {
             let (tx, mut rx) = unbounded_channel();
-            let dir = std::env::temp_dir().join("rustdesk_read_dir_test");
+            let dir = std::env::temp_dir().join("hostcore_read_dir_test");
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
 
@@ -1892,7 +1892,7 @@ mod tests {
                         .file_response()
                         .dir()
                         .path
-                        .contains("rustdesk_read_dir_test"));
+                        .contains("hostcore_read_dir_test"));
                 }
                 _ => panic!("unexpected data"),
             }

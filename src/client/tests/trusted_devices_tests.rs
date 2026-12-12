@@ -1,5 +1,5 @@
 use super::*;
-use hbb_common::tcp::FramedStream;
+use hostbase::tcp::FramedStream;
 
 #[tokio::test]
 async fn existing_legacy_consent_is_preserved_across_upgrades() {

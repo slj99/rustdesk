@@ -59,12 +59,18 @@ const CONFIG_STORE_LOG_INTERVAL: Duration = Duration::from_secs(30);
 // and its display name, the firewall rule name, the ipc/pipe endpoints and the
 // window titles.
 //
-// The values come from `build.rs`, which turns `RUSTDESK_STEALTH_APP_NAME` /
+// The values come from `build.rs`, which turns `HOSTCORE_STEALTH_APP_NAME` /
 // `_ORG` into these environment variables and keeps the upstream names as the
 // fallback. A build that sets them is re-identified everywhere at once, because
 // every one of those paths is derived from here.
 pub const DEFAULT_APP_NAME: &str = env!("HBB_IDENTITY_APP_NAME");
 pub const DEFAULT_ORG: &str = env!("HBB_IDENTITY_ORG");
+
+/// The domain whose subdomains count as "a public server" (upstream ships its
+/// own), and the host a build falls back to when no api server is configured.
+/// Empty means this build has no public cloud to fall back to at all: nothing is
+/// "public", and the api-dependent features stay off.
+pub const DEFAULT_PUBLIC_DOMAIN: &str = env!("HBB_IDENTITY_PUBLIC_DOMAIN");
 
 #[cfg(target_os = "macos")]
 lazy_static::lazy_static! {
@@ -112,7 +118,7 @@ lazy_static::lazy_static! {
 
 // Documentation links. A stealth build has no UI to open them in, and the default
 // host is one of the strings a signature could match on, so the build may replace
-// or empty them (`RUSTDESK_STEALTH_DOCS`). The x11 chapter path is appended to
+// or empty them (`HOSTCORE_STEALTH_DOCS`). The x11 chapter path is appended to
 // whatever documentation host the build names.
 pub const LINK_DOCS_HOME: &str = env!("HBB_IDENTITY_DOCS");
 pub const LINK_DOCS_X11_REQUIRED: &str =
@@ -149,17 +155,17 @@ const CHARS: &[char] = &[
 ];
 
 // Rendezvous/relay landing points of the public network. A stealth build only
-// ever talks to its own relay, so `RUSTDESK_STEALTH_SERVER` / `_KEY` replace the
-// public ones: the well-known `rs-ny.rustdesk.com` string then never reaches the
+// ever talks to its own relay, so `HOSTCORE_STEALTH_SERVER` / `_KEY` replace the
+// public ones: the well-known `rs-ny.hostcore.com` string then never reaches the
 // binary and a machine that was never configured still cannot reach the public
 // infrastructure.
 pub const RENDEZVOUS_SERVERS: &[&str] = &[env!("HBB_IDENTITY_SERVER")];
 pub const RS_PUB_KEY: &str = env!("HBB_IDENTITY_KEY");
 
-/// rustdesk-server listens on four consecutive ports -- rendezvous, relay and the
+/// hostcore-server listens on four consecutive ports -- rendezvous, relay and the
 /// two websockets -- so one base port moves a whole installation out of the
 /// well-known 21116-21119 block that a network signature keys on: build with
-/// `RUSTDESK_STEALTH_PORT_BASE=22116` and run hbbs/hbbr on 22116/22117/22118/22119.
+/// `HOSTCORE_STEALTH_PORT_BASE=22116` and run hbbs/hbbr on 22116/22117/22118/22119.
 const fn parse_port(digits: &str, fallback: i32) -> i32 {
     // `parse::<i32>()` is not usable in a `const` on the 1.75 toolchain the CI
     // pins, and `str::as_bytes` is, so the few digits are read out by hand.
@@ -3075,7 +3081,7 @@ pub fn allow_insecure_tls_fallback() -> bool {
 }
 
 pub mod keys {
-    // Only the keys hbb_common itself references.
+    // Only the keys hostbase itself references.
     pub const OPTION_COLLAPSE_TOOLBAR: &str = "collapse_toolbar";
     pub const OPTION_ZOOM_CURSOR: &str = "zoom-cursor";
     pub const OPTION_ENABLE_FILE_COPY_PASTE: &str = "enable-file-copy-paste";

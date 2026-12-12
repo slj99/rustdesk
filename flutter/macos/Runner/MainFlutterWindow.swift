@@ -56,7 +56,7 @@ class MainFlutterWindow: NSWindow {
     }
 
     override func awakeFromNib() {
-        rustdesk_core_main();
+        hostcore_main();
         _ = MainFlutterWindow.fullscreenObserver
         let flutterViewController = FlutterViewController.init()
         let windowFrame = self.frame
@@ -199,7 +199,7 @@ class MainFlutterWindow: NSWindow {
     }
 
     public func setMethodHandler(registrar: FlutterPluginRegistrar) {
-        let channel = FlutterMethodChannel(name: "org.rustdesk.rustdesk/host", binaryMessenger: registrar.messenger)
+        let channel = FlutterMethodChannel(name: "hostcore.ipc/host", binaryMessenger: registrar.messenger)
         channel.setMethodCallHandler({
             (call, result) -> Void in
                 switch call.method {

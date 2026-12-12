@@ -1,6 +1,6 @@
 use super::TOKEN_BYTES;
 use base::message_proto::{login_response, message, LoginResponse, Message};
-use hbb_common::{
+use hostbase::{
     anyhow::anyhow,
     bail,
     config::{Config, PeerConfig, PeerInfoSerde},
@@ -31,7 +31,7 @@ impl Session {
             Err(error) => {
                 interface.get_lch().write().unwrap().enable_trusted_devices = false;
                 const ERROR_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     ERROR_LOG_INTERVAL,
                     error,
                     "Trusted-device storage: {error}"
@@ -94,7 +94,7 @@ impl Session {
                         request.trusted_device_v2_supported = false;
                         const LOG_INTERVAL: std::time::Duration =
                             std::time::Duration::from_secs(30);
-                        hbb_common::throttled_log!(LOG_INTERVAL, warn,
+                        hostbase::throttled_log!(LOG_INTERVAL, warn,
                             "Trusted-device credential unavailable; using normal authentication for this connection: {error}");
                         return Ok(message);
                     }
@@ -189,7 +189,7 @@ impl Credentials {
             Ok(token) => Ok(token),
             Err(error) => {
                 const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-                hbb_common::throttled_log!(LOG_INTERVAL, warn,
+                hostbase::throttled_log!(LOG_INTERVAL, warn,
                     "Ignoring invalid trusted-device credential; re-enrollment is available: {error}");
                 Ok(None)
             }

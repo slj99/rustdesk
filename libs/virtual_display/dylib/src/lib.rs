@@ -1,8 +1,8 @@
 #[cfg(windows)]
 pub mod win10;
-use hbb_common::ResultType;
+use hostbase::ResultType;
 #[cfg(windows)]
-use hbb_common::{bail, lazy_static};
+use hostbase::{bail, lazy_static};
 #[cfg(windows)]
 use std::path::PathBuf;
 
@@ -57,7 +57,7 @@ pub fn install_update_driver(_reboot_required: &mut bool) -> ResultType<()> {
     unsafe {
         {
             // Device must be created before install driver.
-            // https://github.com/fufesou/RustDeskIddDriver/issues/1
+            // https://github.com/fufesou/HostcoreIddDriver/issues/1
             if let Err(e) = create_device() {
                 bail!("{}", e);
             }

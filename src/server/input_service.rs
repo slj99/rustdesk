@@ -8,7 +8,7 @@ use base::message_proto::{
 #[cfg(target_os = "macos")]
 use dispatch::Queue;
 use enigo::{Enigo, Key, KeyboardControllable, MouseButton, MouseControllable};
-use hbb_common::{get_time, protobuf::EnumOrUnknown};
+use hostbase::{get_time, protobuf::EnumOrUnknown};
 use rdev::{self, EventType, Key as RdevKey, KeyCode, RawKey};
 #[cfg(target_os = "macos")]
 use rdev::{CGEventSourceStateID, CGEventTapLocation, VirtualInput};
@@ -420,7 +420,7 @@ fn run_cursor(sp: MouseCursorService, state: &mut StateCursor) -> ResultType<()>
                 let cache_key = served_id;
                 #[cfg(not(all(target_os = "linux", feature = "drm")))]
                 let cache_key = hcursor;
-                msg = cursor_shape_message(data, hbb_common::compress::compress);
+                msg = cursor_shape_message(data, hostbase::compress::compress);
                 // A DRM cursor id is derived from the shape's pixels plus geometry, so an animated
                 // pointer mints a new id on every shape change and this map would grow for the life
                 // of the service, each entry pinning a compressed cursor message. (Upstream's X11
@@ -1613,7 +1613,7 @@ fn simulate_(event_type: &EventType) {
         if let Some(input) = VIRTUAL_INPUT_STATE.as_ref() {
             let _ = input.simulate(&event_type);
         } else if matches!(event_type, EventType::KeyRelease(_)) {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 VirtualInputState::KEY_UP_ERROR_LOG_INTERVAL,
                 error,
                 "Failed to inject macOS key-up: virtual input is not initialized"
@@ -2717,7 +2717,7 @@ mod cursor_shape_tests {
         let mut compressed = 0;
         let mut compress = |rgba: &[u8]| {
             compressed += 1;
-            hbb_common::compress::compress(rgba)
+            hostbase::compress::compress(rgba)
         };
         let shown = cursor_shape_message(raw(1), &mut compress);
         let again = cursor_shape_message(raw(2), &mut compress);

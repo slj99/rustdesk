@@ -1,4 +1,4 @@
-use hbb_common::libc;
+use hostbase::libc;
 use std::ptr;
 use std::rc::Rc;
 

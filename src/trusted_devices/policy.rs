@@ -1,6 +1,6 @@
 use super::config;
 use base::config::keys;
-use hbb_common::{config::Config, get_time, ResultType};
+use hostbase::{config::Config, get_time, ResultType};
 use std::collections::HashMap;
 
 pub const DEFAULT_DAYS: u32 = 90;
@@ -33,7 +33,7 @@ pub fn days(options: &HashMap<String, String>) -> u32 {
         Some("0") => NEVER_EXPIRE,
         _ => {
             const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-            hbb_common::throttled_log!(LOG_INTERVAL, warn,
+            hostbase::throttled_log!(LOG_INTERVAL, warn,
                 "Invalid trusted-device expiration period; using the default of {DEFAULT_DAYS} days");
             DEFAULT_DAYS
         }
@@ -79,7 +79,7 @@ pub(super) fn change_options<T>(
     let mut grants = storage.read()?;
     if !grants.matches_scope(&scope) {
         const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-        hbb_common::throttled_log!(LOG_INTERVAL, warn,
+        hostbase::throttled_log!(LOG_INTERVAL, warn,
             "Trusted-device grants remain out of sync; applying options without changing those grants");
         return apply();
     }

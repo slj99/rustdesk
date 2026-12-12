@@ -1,7 +1,7 @@
 fn build_windows() {
     let file = "src/platform/windows.cc";
     let file2 = "src/platform/windows_delete_test_cert.cc";
-    // Hard build: Flutter only, so the sciter `RUSTDESK_SCITER` define (and with it
+    // Hard build: Flutter only, so the sciter `HOSTCORE_SCITER` define (and with it
     // the runner's service_control.h re-inclusion) is gone.
     cc::Build::new().file(file).file(file2).compile("windows");
     println!("cargo:rustc-link-lib=WtsApi32");
@@ -23,7 +23,7 @@ fn build_mac() {
 }
 
 // Hard build: `build_manifest()` (the `winres`-based icon/version resource of the
-// sciter/`inline` build, `RUSTDESK_ICON`) is deleted. The Flutter build's icon and
+// sciter/`inline` build, `HOSTCORE_ICON`) is deleted. The Flutter build's icon and
 // version resource come from flutter/windows/runner/{resources/app_icon.ico,
 // Runner.rc}, which this branch ships neutralized.
 
@@ -70,14 +70,17 @@ fn install_android_deps() {
 }
 
 fn main() {
-    hbb_common::gen_version();
+    hostbase::gen_version();
     // `option_env!()` reads these at compile time, and cargo cannot track that on
     // its own: without these lines a changed server would not trigger a rebuild.
     for var in [
-        "RUSTDESK_STEALTH_SERVER",
-        "RUSTDESK_STEALTH_KEY",
-        "RUSTDESK_STEALTH_API",
-        "RUSTDESK_STEALTH_RELAY",
+        "HOSTCORE_STEALTH_SERVER",
+        "HOSTCORE_STEALTH_KEY",
+        "HOSTCORE_STEALTH_API",
+        "HOSTCORE_STEALTH_RELAY",
+        "HOSTCORE_STEALTH_UPSTREAM_APP_NAME",
+        "HOSTCORE_STEALTH_UPSTREAM_ORG",
+        "HOSTCORE_ICON",
     ] {
         println!("cargo:rerun-if-env-changed={var}");
     }
@@ -86,12 +89,36 @@ fn main() {
     // helper processes, window classes and staging directories are built from it
     // instead of being written out. Exporting it here rather than reading it with
     // `option_env!()` in the sources is what makes cargo rebuild when it changes.
-    for (exported, source, fallback) in [
-        ("BUILD_APP_NAME", "RUSTDESK_STEALTH_APP_NAME", "RustDesk"),
-        ("BUILD_ORG", "RUSTDESK_STEALTH_ORG", "com.carriez"),
+    //
+    // The last field says whether "this build has no such name" is a value the
+    // crate can act on. It is, for the two *upstream* fields: `is_custom_client()`
+    // asks "is this build the upstream client", and the macOS update path asks "is
+    // this the upstream bundle", and a build that renamed itself answers both
+    // without spelling upstream's name in the artifact.
+    // The sentinel (`-` / `none`) stands in for "empty", which neither Windows nor
+    // PowerShell can put into an environment variable.
+    for (exported, source, fallback, empty_allowed) in [
+        ("BUILD_APP_NAME", "HOSTCORE_STEALTH_APP_NAME", "RustDesk", false),
+        ("BUILD_ORG", "HOSTCORE_STEALTH_ORG", "com.carriez", false),
+        (
+            "BUILD_UPSTREAM_APP_NAME",
+            "HOSTCORE_STEALTH_UPSTREAM_APP_NAME",
+            "RustDesk",
+            true,
+        ),
+        (
+            "BUILD_UPSTREAM_ORG",
+            "HOSTCORE_STEALTH_UPSTREAM_ORG",
+            "com.carriez",
+            true,
+        ),
     ] {
         println!("cargo:rerun-if-env-changed={source}");
         let value = std::env::var(source).unwrap_or_else(|_| fallback.to_owned());
+        let value = match value.as_str() {
+            "-" | "none" | "None" | "NONE" if empty_allowed => String::new(),
+            _ => value,
+        };
         println!("cargo:rustc-env={exported}={value}");
     }
     install_android_deps();

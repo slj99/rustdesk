@@ -143,7 +143,7 @@ impl Display {
         let mut displays_dxgi = match Self::all_() {
             Ok(displays) => displays,
             Err(e) => {
-                hbb_common::log::error!("DXGI display enumeration failed: {e}");
+                hostbase::log::error!("DXGI display enumeration failed: {e}");
                 Vec::new()
             }
         };

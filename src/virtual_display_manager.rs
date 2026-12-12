@@ -1,13 +1,13 @@
 use base::platform::windows::is_windows_version_or_greater;
-use hbb_common::{bail, ResultType};
+use hostbase::{bail, ResultType};
 
 // This string is defined here.
-//  https://github.com/rustdesk-org/RustDeskIddDriver/blob/b370aad3f50028b039aad211df60c8051c4a64d6/RustDeskIddDriver/RustDeskIddDriver.inf#LL73C1-L73C40
-pub const RUSTDESK_IDD_DEVICE_STRING: &'static str = "RustDeskIddDriver Device\0";
+//  https://github.com/rustdesk-org/RustDeskIddDriver/blob/b370aad3f50028b039aad211df60c8051c4a64d6/HostcoreIddDriver/HostcoreIddDriver.inf#LL73C1-L73C40
+pub const HOSTCORE_IDD_DEVICE_STRING: &'static str = "HostcoreIddDriver Device\0";
 pub const AMYUNI_IDD_DEVICE_STRING: &'static str = "USB Mobile Monitor Virtual Display\0";
 
 const IDD_IMPL: &str = IDD_IMPL_AMYUNI;
-const IDD_IMPL_RUSTDESK: &str = "rustdesk_idd";
+const IDD_IMPL_RUSTDESK: &str = "hostcore_idd";
 const IDD_IMPL_AMYUNI: &str = "amyuni_idd";
 const IDD_PLUG_OUT_ALL_INDEX: i32 = -1;
 
@@ -17,7 +17,7 @@ pub fn is_amyuni_idd() -> bool {
 
 pub fn get_cur_device_string() -> &'static str {
     match IDD_IMPL {
-        IDD_IMPL_RUSTDESK => RUSTDESK_IDD_DEVICE_STRING,
+        IDD_IMPL_RUSTDESK => HOSTCORE_IDD_DEVICE_STRING,
         IDD_IMPL_AMYUNI => AMYUNI_IDD_DEVICE_STRING,
         _ => "",
     }
@@ -36,7 +36,7 @@ pub fn is_virtual_display_supported() -> bool {
 
 pub fn plug_in_headless() -> ResultType<()> {
     match IDD_IMPL {
-        IDD_IMPL_RUSTDESK => rustdesk_idd::plug_in_headless(),
+        IDD_IMPL_RUSTDESK => hostcore_idd::plug_in_headless(),
         IDD_IMPL_AMYUNI => amyuni_idd::plug_in_headless(),
         _ => bail!("Unsupported virtual display implementation."),
     }
@@ -50,10 +50,10 @@ pub fn get_platform_additions() -> serde_json::Map<String, serde_json::Value> {
     map.insert("idd_impl".into(), serde_json::json!(IDD_IMPL));
     match IDD_IMPL {
         IDD_IMPL_RUSTDESK => {
-            let virtual_displays = rustdesk_idd::get_virtual_displays();
+            let virtual_displays = hostcore_idd::get_virtual_displays();
             if !virtual_displays.is_empty() {
                 map.insert(
-                    "rustdesk_virtual_displays".into(),
+                    "hostcore_virtual_displays".into(),
                     serde_json::json!(virtual_displays),
                 );
             }
@@ -72,7 +72,7 @@ pub fn get_platform_additions() -> serde_json::Map<String, serde_json::Value> {
 #[inline]
 pub fn plug_in_monitor(idx: u32, modes: Vec<virtual_display::MonitorMode>) -> ResultType<()> {
     match IDD_IMPL {
-        IDD_IMPL_RUSTDESK => rustdesk_idd::plug_in_index_modes(idx, modes),
+        IDD_IMPL_RUSTDESK => hostcore_idd::plug_in_index_modes(idx, modes),
         IDD_IMPL_AMYUNI => amyuni_idd::plug_in_monitor(),
         _ => bail!("Unsupported virtual display implementation."),
     }
@@ -82,11 +82,11 @@ pub fn plug_out_monitor(index: i32, force_all: bool, force_one: bool) -> ResultT
     match IDD_IMPL {
         IDD_IMPL_RUSTDESK => {
             let indices = if index == IDD_PLUG_OUT_ALL_INDEX {
-                rustdesk_idd::get_virtual_displays()
+                hostcore_idd::get_virtual_displays()
             } else {
                 vec![index as _]
             };
-            rustdesk_idd::plug_out_peer_request(&indices)
+            hostcore_idd::plug_out_peer_request(&indices)
         }
         IDD_IMPL_AMYUNI => amyuni_idd::plug_out_monitor(index, force_all, force_one),
         _ => bail!("Unsupported virtual display implementation."),
@@ -95,7 +95,7 @@ pub fn plug_out_monitor(index: i32, force_all: bool, force_one: bool) -> ResultT
 
 pub fn plug_in_peer_request(modes: Vec<Vec<virtual_display::MonitorMode>>) -> ResultType<Vec<u32>> {
     match IDD_IMPL {
-        IDD_IMPL_RUSTDESK => rustdesk_idd::plug_in_peer_request(modes),
+        IDD_IMPL_RUSTDESK => hostcore_idd::plug_in_peer_request(modes),
         IDD_IMPL_AMYUNI => {
             amyuni_idd::plug_in_monitor()?;
             Ok(vec![0])
@@ -110,7 +110,7 @@ pub fn plug_out_monitor_indices(
     force_one: bool,
 ) -> ResultType<()> {
     match IDD_IMPL {
-        IDD_IMPL_RUSTDESK => rustdesk_idd::plug_out_peer_request(indices),
+        IDD_IMPL_RUSTDESK => hostcore_idd::plug_out_peer_request(indices),
         IDD_IMPL_AMYUNI => {
             for _idx in indices.iter() {
                 amyuni_idd::plug_out_monitor(0, force_all, force_one)?;
@@ -123,15 +123,15 @@ pub fn plug_out_monitor_indices(
 
 pub fn reset_all() -> ResultType<()> {
     match IDD_IMPL {
-        IDD_IMPL_RUSTDESK => rustdesk_idd::reset_all(),
+        IDD_IMPL_RUSTDESK => hostcore_idd::reset_all(),
         IDD_IMPL_AMYUNI => amyuni_idd::reset_all(),
         _ => bail!("Unsupported virtual display implementation."),
     }
 }
 
-pub mod rustdesk_idd {
+pub mod hostcore_idd {
     use super::windows;
-    use hbb_common::{allow_err, bail, lazy_static, log, ResultType};
+    use hostbase::{allow_err, bail, lazy_static, log, ResultType};
     use std::{
         collections::{HashMap, HashSet},
         sync::{Arc, Mutex},
@@ -195,7 +195,7 @@ pub mod rustdesk_idd {
 
     #[inline]
     fn get_device_names() -> Vec<String> {
-        windows::get_device_names(Some(super::RUSTDESK_IDD_DEVICE_STRING))
+        windows::get_device_names(Some(super::HOSTCORE_IDD_DEVICE_STRING))
     }
 
     pub fn plug_in_headless() -> ResultType<()> {
@@ -385,7 +385,7 @@ pub mod rustdesk_idd {
 pub mod amyuni_idd {
     use super::windows;
     use crate::platform::{reg_display_settings, win_device};
-    use hbb_common::{bail, lazy_static, log, tokio::time::Instant, ResultType};
+    use hostbase::{bail, lazy_static, log, tokio::time::Instant, ResultType};
     use std::{
         ptr::null_mut,
         sync::{atomic, Arc, Mutex},
@@ -680,11 +680,11 @@ pub mod amyuni_idd {
             .into_iter()
             .find(|display| is_my_display(&display.name()))
             .ok_or_else(|| {
-                hbb_common::anyhow::anyhow!("No active Amyuni display during initialization.")
+                hostbase::anyhow::anyhow!("No active Amyuni display during initialization.")
             })?;
         let display_name = display.name();
         let capturer = scrap::Capturer::new(display)?;
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             DIAGNOSTIC_LOG_INTERVAL,
             info,
             "First-use DXGI probe created: display={}, reason={}, elapsed={:?}, gdi={}, pixel_readback=false",
@@ -708,7 +708,7 @@ pub mod amyuni_idd {
             let capture = match capturer.as_mut() {
                 Ok(capture) if !capture.is_gdi() => capture,
                 _ => {
-                    hbb_common::throttled_log!(
+                    hostbase::throttled_log!(
                         DIAGNOSTIC_LOG_INTERVAL, warn,
                         "Cannot observe DXGI initialization (GDI or error: {:?}); retrying within {:?} first-install wait",
                         capturer.as_ref().err(), PRIVACY_INITIALIZATION_TIMEOUT
@@ -735,7 +735,7 @@ pub mod amyuni_idd {
                 }
             }
             if stable_since.elapsed() >= PRIVACY_DISPLAY_STABLE_FOR {
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     DIAGNOSTIC_LOG_INTERVAL,
                     info,
                     "First-use display capture stable for {:?} after {:?}",
@@ -756,7 +756,7 @@ pub mod amyuni_idd {
             bail!("Timed out waiting for display initialization to stabilize.");
         }
         // GDI cannot establish readiness; retain the full-wait fallback only at the deadline.
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             DIAGNOSTIC_LOG_INTERVAL, warn,
             "Cannot observe DXGI initialization (GDI or error: {:?}); proceeding after {:?} first-install wait",
             capturer.as_ref().err(), PRIVACY_INITIALIZATION_TIMEOUT
@@ -846,7 +846,7 @@ pub mod amyuni_idd {
         // Complete observation even if cancelled, so a retry can reuse the result.
         if let Err(error) = finish_privacy_initialization() {
             let cleanup = cleanup_prepared_monitor();
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 DIAGNOSTIC_LOG_INTERVAL,
                 error,
                 "First-use display initialization failed: {}; cleanup: {:?}",

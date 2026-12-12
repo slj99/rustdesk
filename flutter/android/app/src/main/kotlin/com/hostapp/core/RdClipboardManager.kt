@@ -11,9 +11,9 @@ import android.os.Parcel
 import android.util.Log
 import androidx.annotation.Keep
 
-import hbb.MessageOuterClass.ClipboardFormat
-import hbb.MessageOuterClass.Clipboard
-import hbb.MessageOuterClass.MultiClipboards
+import wire.MessageOuterClass.ClipboardFormat
+import wire.MessageOuterClass.Clipboard
+import wire.MessageOuterClass.MultiClipboards
 
 import ffi.FFI
 

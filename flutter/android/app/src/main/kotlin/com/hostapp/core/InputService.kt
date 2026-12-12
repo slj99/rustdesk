@@ -32,8 +32,8 @@ import java.util.*
 import java.lang.Character
 import kotlin.math.abs
 import kotlin.math.max
-import hbb.MessageOuterClass.KeyEvent
-import hbb.MessageOuterClass.KeyboardMode
+import wire.MessageOuterClass.KeyEvent
+import wire.MessageOuterClass.KeyboardMode
 import hbb.KeyEventConverter
 import ffi.FFI
 

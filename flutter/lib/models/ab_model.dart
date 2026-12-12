@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common/hbbs/hbbs.dart';
-import 'package:flutter_hbb/common/widgets/peers_view.dart';
-import 'package:flutter_hbb/consts.dart';
-import 'package:flutter_hbb/models/model.dart';
-import 'package:flutter_hbb/models/peer_model.dart';
-import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:hostcore_app/common/hbbs/hbbs.dart';
+import 'package:hostcore_app/common/widgets/peers_view.dart';
+import 'package:hostcore_app/consts.dart';
+import 'package:hostcore_app/models/model.dart';
+import 'package:hostcore_app/models/peer_model.dart';
+import 'package:hostcore_app/models/platform_model.dart';
 import 'package:get/get.dart';
 import 'package:bot_toast/bot_toast.dart';
 

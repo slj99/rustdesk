@@ -30,7 +30,7 @@ use crate::{
     privacy_mode::{is_current_privacy_mode_impl, PRIVACY_MODE_IMPL_WIN_MAG},
     ui_interface::is_installed,
 };
-use hbb_common::{
+use hostbase::{
     anyhow::anyhow,
     config,
     tokio::sync::{
@@ -1226,7 +1226,7 @@ fn check_change_scale(hardware: bool) -> ResultType<()> {
         }
     }
     let screen_size = scrap::screen_size();
-    let scale_soft = hbb_common::config::option2bool(SCALE_SOFT, &Config::get_option(SCALE_SOFT));
+    let scale_soft = hostbase::config::option2bool(SCALE_SOFT, &Config::get_option(SCALE_SOFT));
     let half_scale = !hardware && scale_soft;
     log::info!("hardware: {hardware}, scale_soft: {scale_soft}, screen_size: {screen_size:?}",);
     scrap::android::call_main_service_set_by_name(
@@ -1567,7 +1567,7 @@ fn handle_screenshot(screenshot: Screenshot, msg: String, w: usize, h: usize, da
     msg_out.set_screenshot_response(response);
     if let Err(e) = screenshot
         .tx
-        .send((hbb_common::tokio::time::Instant::now(), Arc::new(msg_out)))
+        .send((hostbase::tokio::time::Instant::now(), Arc::new(msg_out)))
     {
         log::error!("Failed to send screenshot, {}", e);
     }

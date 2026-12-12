@@ -3,7 +3,7 @@ use super::{
     random_token, token_verifier, DeviceInfo, Ticket, TOKEN_BYTES,
 };
 use base::message_proto::{Hash, LoginRequest};
-use hbb_common::{bail, get_time, sodiumoxide::crypto::hash::sha256, ResultType};
+use hostbase::{bail, get_time, sodiumoxide::crypto::hash::sha256, ResultType};
 
 #[derive(Default)]
 pub struct LoginProof {
@@ -87,9 +87,9 @@ pub async fn begin(
     )))
 }
 
-pub fn log_unavailable(error: &hbb_common::anyhow::Error) {
+pub fn log_unavailable(error: &hostbase::anyhow::Error) {
     const LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-    hbb_common::throttled_log!(LOG_INTERVAL, warn,
+    hostbase::throttled_log!(LOG_INTERVAL, warn,
         "Trusted-device authority unavailable; continuing password/TOTP without trusted devices: {error:#}");
 }
 

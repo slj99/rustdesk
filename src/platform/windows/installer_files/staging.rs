@@ -1,7 +1,7 @@
 use super::super::{
     installer_files::delete_staged_file, installer_shell::path_for_cmd_environment, wide_string,
 };
-use hbb_common::{anyhow::anyhow, log, ResultType};
+use hostbase::{anyhow::anyhow, log, ResultType};
 use std::path::{Path, PathBuf};
 use windows::{
     core::{w, Owned, PCWSTR},

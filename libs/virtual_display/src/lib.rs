@@ -1,4 +1,4 @@
-use hbb_common::{anyhow, dlopen::symbor::Library, log, ResultType};
+use hostbase::{anyhow, dlopen::symbor::Library, log, ResultType};
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex},

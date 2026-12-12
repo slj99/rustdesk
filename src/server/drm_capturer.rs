@@ -2,7 +2,7 @@
 // privileged export (open + grab the scanout dma-buf fd), the EGL detile / RGBA convert runs here.
 
 use crate::ipc::{connect_drm, Data, DrmDisplayInfo};
-use hbb_common::{anyhow::anyhow, bail, log, tokio, ResultType};
+use hostbase::{anyhow::anyhow, bail, log, tokio, ResultType};
 use base::message_proto::DisplayInfo;
 use scrap::drm_render::RenderConverter;
 use scrap::drmtap_dl::drmtap_dmabuf_desc;
@@ -2271,7 +2271,7 @@ pub(super) fn get_display_infos() -> Option<Vec<DisplayInfo>> {
 /// DRM reports every monitor at physical size and origin (0,0), stacking a multi-monitor client.
 ///
 /// Asked at login screens too, on purpose: a greeter runs a compositor, and the socket fallback in
-/// hbb_common lets the enumerator reach it with no environment variables. Where that fallback
+/// hostbase lets the enumerator reach it with no environment variables. Where that fallback
 /// cannot answer, the list comes back empty and everything stays unaugmented, which is what the
 /// old is-login-screen gate produced unconditionally.
 fn augment_with_wayland_geometry(drm: &[DrmDisplayInfo]) -> Vec<DisplayInfo> {

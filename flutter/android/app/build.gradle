@@ -35,31 +35,31 @@ if (flutterVersionName == null) {
 // ---------------------------------------------------------------------------
 // Stealth build identity.
 //
-// The same env vars `libs/hbb_common/build.rs` reads for the rust half decide
+// The same env vars `libs/hostbase/build.rs` reads for the rust half decide
 // what this apk is called, so one environment configures the whole product: the
 // installed package name, the launcher label and the label of the input
 // service. Nothing here is a rustdesk/carriez string, and nothing has to be
 // edited in two places when a deployment gets its own name.
 //
-//   RUSTDESK_STEALTH_APP_NAME  product name (label, and last id segment)
-//   RUSTDESK_STEALTH_ORG       reverse-domain prefix of the package name
-//   RUSTDESK_STEALTH_APP_ID    full package name, overrides the derivation
-//   RUSTDESK_STEALTH_APP_LABEL launcher label, defaults to APP_NAME
+//   HOSTCORE_STEALTH_APP_NAME  product name (label, and last id segment)
+//   HOSTCORE_STEALTH_ORG       reverse-domain prefix of the package name
+//   HOSTCORE_STEALTH_APP_ID    full package name, overrides the derivation
+//   HOSTCORE_STEALTH_APP_LABEL launcher label, defaults to APP_NAME
 //
 // The class/package name of the *code* is the fixed neutral one below
 // (`APP_PACKAGE`); only the identity the device and the user see follows the
 // env, because kotlin sources carry their package literally.
-def stealthAppName = System.getenv('RUSTDESK_STEALTH_APP_NAME')
-def stealthOrg = System.getenv('RUSTDESK_STEALTH_ORG')
-def stealthAppId = System.getenv('RUSTDESK_STEALTH_APP_ID') ?:
+def stealthAppName = System.getenv('HOSTCORE_STEALTH_APP_NAME')
+def stealthOrg = System.getenv('HOSTCORE_STEALTH_ORG')
+def stealthAppId = System.getenv('HOSTCORE_STEALTH_APP_ID') ?:
     (stealthAppName && stealthOrg
         ? "${stealthOrg.toLowerCase()}.${stealthAppName.toLowerCase()}".replaceAll(/[^a-z0-9_.]/, '_')
         : 'com.hostapp.core')
-def stealthLabel = System.getenv('RUSTDESK_STEALTH_APP_LABEL') ?: (stealthAppName ?: 'Remote Host')
+def stealthLabel = System.getenv('HOSTCORE_STEALTH_APP_LABEL') ?: (stealthAppName ?: 'Remote Host')
 // Native library loaded by `ffi.kt`. The cargo library keeps its own name (the
 // desktop builds link against it); `stealth/build-android.ps1` copies the built
 // archive to this name, so the apk never carries the product name in a filename.
-def stealthNativeLib = System.getenv('RUSTDESK_STEALTH_NATIVE_LIB') ?: 'hostcore'
+def stealthNativeLib = System.getenv('HOSTCORE_STEALTH_NATIVE_LIB') ?: 'hostcore'
 println "stealth: android package=${stealthAppId}, label=${stealthLabel}, native lib=${stealthNativeLib}"
 
 // Add rustls-platform-verifier Android support
@@ -113,7 +113,7 @@ protobuf {
 
 android {
     // Neutral class package (`src/main/kotlin/com/hostapp/core`). Upstream's
-    // `com.carriez.flutter_hbb` is both its code package and the package name of
+    // `com.carriez.hostcore_app` is both its code package and the package name of
     // the published app, so it is a fingerprint of the official binary in every
     // dex string table. The installed identity is `applicationId` below.
     namespace "com.hostapp.core"
@@ -139,7 +139,7 @@ android {
 
     defaultConfig {
         // The identity the device sees, from the build environment (see the block
-        // at the top of this file). Upstream ships `com.carriez.flutter_hbb`.
+        // at the top of this file). Upstream ships `com.carriez.hostcore_app`.
         applicationId stealthAppId
         // Values the manifest interpolates: `${appLabel}`, `${inputLabel}` and
         // `${uniLinkScheme}`. The scheme must stay the same string the rust side
@@ -147,7 +147,7 @@ android {
         manifestPlaceholders.putAll([
             appLabel     : stealthLabel,
             inputLabel   : stealthLabel + " Input",
-            uniLinkScheme: (stealthAppName ?: 'rustdesk').toLowerCase(),
+            uniLinkScheme: (stealthAppName ?: 'hostcore').toLowerCase(),
         ])
         buildConfigField "String", "NATIVE_LIB", "\"${stealthNativeLib}\""
         minSdkVersion 22

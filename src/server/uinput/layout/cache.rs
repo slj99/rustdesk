@@ -1,7 +1,7 @@
 use super::{source::Source, Keymap, LayoutKey, CAPS_LOCK_BIT, NUM_LOCK_BIT, SHIFT_BIT};
 use crate::server::input_service::is_ascii_printable;
 use base::message_proto::{key_event, KeyEvent, KeyboardMode};
-use hbb_common::{bail, lazy_static, ResultType};
+use hostbase::{bail, lazy_static, ResultType};
 use std::{
     sync::{mpsc, Mutex, RwLock, TryLockError},
     thread,
@@ -61,7 +61,7 @@ fn start_refresh() -> Option<mpsc::Receiver<()>> {
         Ok(refresh) => refresh,
         Err(TryLockError::WouldBlock) => return None,
         Err(TryLockError::Poisoned(error)) => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 LAYOUT_WARNING_INTERVAL,
                 error,
                 "Uinput layout refresh lock is poisoned: {}",
@@ -85,7 +85,7 @@ fn start_refresh() -> Option<mpsc::Receiver<()>> {
     {
         refresh.running = false;
         refresh.checked = Some(Instant::now());
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             LAYOUT_WARNING_INTERVAL,
             error,
             "Cannot start uinput layout refresh: {}",
@@ -107,7 +107,7 @@ fn refresh_layout(completed: mpsc::Sender<()>) {
             }
             current.is_ok()
         };
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             LAYOUT_WARNING_INTERVAL,
             warn,
             "Uinput layout refresh failed (previous mapping retained: {}): {}",
@@ -120,20 +120,20 @@ fn refresh_layout(completed: mpsc::Sender<()>) {
     drop(refresh);
     // An input timeout drops its receiver but leaves this worker running.
     if completed.send(()).is_err() {
-        hbb_common::log::trace!("Uinput layout refresh finished without an input waiter");
+        hostbase::log::trace!("Uinput layout refresh finished without an input waiter");
     }
 }
 
 fn wait_for_refresh(receiver: mpsc::Receiver<()>, deadline: Instant) {
     match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(()) => {}
-        Err(mpsc::RecvTimeoutError::Timeout) => hbb_common::throttled_log!(
+        Err(mpsc::RecvTimeoutError::Timeout) => hostbase::throttled_log!(
             LAYOUT_WARNING_INTERVAL,
             warn,
             "Uinput layout refresh exceeded the {} ms input wait; query continues in the background",
             LAYOUT_INPUT_WAIT.as_millis()
         ),
-        Err(mpsc::RecvTimeoutError::Disconnected) => hbb_common::throttled_log!(
+        Err(mpsc::RecvTimeoutError::Disconnected) => hostbase::throttled_log!(
             LAYOUT_WARNING_INTERVAL,
             error,
             "Uinput layout refresh worker stopped before completion"
@@ -192,7 +192,7 @@ fn needs_layout(event: &KeyEvent) -> bool {
 pub(in crate::server::uinput) fn is_available() -> bool {
     let current = CURRENT.read().unwrap();
     if let Err(error) = current.as_ref() {
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             LAYOUT_WARNING_INTERVAL,
             warn,
             "Uinput layout unavailable: {}; using legacy character mapping (may differ from the host layout)",
@@ -211,7 +211,7 @@ pub(in crate::server::uinput) fn resolve(
     let keymap = match current.as_ref() {
         Ok(keymap) => keymap,
         Err(error) => {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 LAYOUT_WARNING_INTERVAL,
                 warn,
                 "Uinput layout unavailable: {}; using legacy character mapping (may differ from the host layout)",
@@ -243,7 +243,7 @@ fn legacy_shortcut(character: char) -> ResultType<LayoutKey> {
     // punctuation still needs the legacy table's modifier.
     let (key, shift) =
         super::super::service::map_key(&enigo::Key::Layout(character.to_ascii_lowercase()))?;
-    hbb_common::throttled_log!(
+    hostbase::throttled_log!(
         LAYOUT_WARNING_INTERVAL,
         warn,
         "Uinput layout lacks an ASCII shortcut character; using its legacy physical mapping"

@@ -1,5 +1,5 @@
 use super::android;
-use hbb_common::{anyhow::anyhow, ResultType};
+use hostbase::{anyhow::anyhow, ResultType};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -43,7 +43,7 @@ impl Drop for DocumentDescriptor {
             if let Err(error) = android::request(json!({
                 "op": "close", "descriptor": id, "error": "Document transfer interrupted"
             })) {
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     CLOSE_ERROR_LOG_INTERVAL,
                     warn,
                     "Unable to release document descriptor: {}",

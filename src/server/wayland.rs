@@ -1,5 +1,5 @@
 use super::*;
-use hbb_common::anyhow;
+use hostbase::anyhow;
 use base::platform::linux::DISTRO;
 use scrap::{
     is_cursor_embedded, set_map_err,
@@ -136,16 +136,16 @@ fn try_log(err: &String) {
 // of them falls back to displaying the key and still reads as a sentence.
 const WAYLAND_DECLINED: &str = "The screen sharing request was declined on the remote device";
 const WAYLAND_TIMED_OUT: &str = "The screen sharing request timed out on the remote device";
-const WAYLAND_NO_SESSION: &str = "RustDesk cannot reach the desktop session on the remote device, check that a desktop session is running and that RustDesk can use it";
+const WAYLAND_NO_SESSION: &str = "%APP% cannot reach the desktop session on the remote device, check that a desktop session is running and that %APP% can use it";
 const WAYLAND_UNSUPPORTED: &str = "The desktop portal on the remote device is missing a capability needed for screen sharing or remote control, its backend may not be installed";
 const WAYLAND_PIPEWIRE_HANDOVER: &str = "Screen sharing was approved on the remote device, but the PipeWire connection could not be opened";
 const WAYLAND_ENDED: &str =
     "The screen sharing request ended without completing on the remote device";
 // The remedy the message it replaces used to carry, minus the link: this is the outcome
 // rustdesk/rustdesk#8600 is about.
-const WAYLAND_NO_USABLE_SCREEN: &str = "RustDesk could not obtain a usable screen from the XDG Desktop Portal, the PipeWire library may be too old";
+const WAYLAND_NO_USABLE_SCREEN: &str = "%APP% could not obtain a usable screen from the XDG Desktop Portal, the PipeWire library may be too old";
 const WAYLAND_GST_UNAVAILABLE: &str =
-    "RustDesk could not load a GStreamer component needed for screen capture ({})";
+    "%APP% could not load a GStreamer component needed for screen capture ({})";
 
 const WAYLAND_STAGE_TAG: &str = "wl-stage:";
 
@@ -224,7 +224,7 @@ mod tests {
         let gst = staged_message("gst-plugin:unavailable:pipewiresrc", false);
         assert_eq!(
             gst,
-            "RustDesk could not load a GStreamer component needed for screen capture ({pipewiresrc})"
+            "%APP% could not load a GStreamer component needed for screen capture ({pipewiresrc})"
         );
         let open = gst.find('{').expect("no placeholder");
         let close = gst[open..].find('}').expect("unclosed placeholder") + open;
@@ -305,7 +305,7 @@ pub(super) async fn update_uinput_resolution() {
     if !crate::input_service::wayland_use_uinput() {
         return;
     }
-    // Compositor first at a login screen too: a greeter runs one, and the hbb_common socket
+    // Compositor first at a login screen too: a greeter runs one, and the hostbase socket
     // fallback reaches it with no environment variables. The DRM union is the fallback, and it is
     // a real loss to land there on a multi-monitor host: DRM has no origins, so its union rect
     // mis-maps the pointer whenever the compositor arranged the outputs side by side.
@@ -318,7 +318,7 @@ pub(super) async fn update_uinput_resolution() {
     // The generation read before the rect is computed labels the range for the DRM cursor
     // calibration; the raw DRM union below is no compositor layout and is labelled with none.
     let gen = scrap::wayland::display::wayland_snapshot_generation();
-    let (rect, layout) = match hbb_common::tokio::task::spawn_blocking(|| {
+    let (rect, layout) = match hostbase::tokio::task::spawn_blocking(|| {
         scrap::wayland::display::clear_wayland_displays_cache();
         match scrap::wayland::display::get_desktop_rect_for_uinput() {
             // The lookup above just cached the displays, so the rects come from that snapshot.
@@ -377,7 +377,7 @@ pub(super) async fn update_uinput_resolution() {
         }
     };
     if super::display_service::run_uinput_apply(job).await.is_err() {
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             super::display_service::UINPUT_APPLY_LOG_INTERVAL,
             error,
             "Failed to update mouse resolution: the uinput apply thread is gone"
@@ -446,7 +446,7 @@ pub(super) async fn check_init() -> ResultType<()> {
         let looked = CAP_DISPLAY_INFO.try_read().map(|map| map.is_empty()).ok();
         let empty = match looked {
             Some(empty) => empty,
-            None => hbb_common::tokio::task::spawn_blocking(|| {
+            None => hostbase::tokio::task::spawn_blocking(|| {
                 CAP_DISPLAY_INFO.read().unwrap().is_empty()
             })
             .await
@@ -503,7 +503,7 @@ pub(super) async fn check_init() -> ResultType<()> {
                             }
                         };
                         if super::display_service::run_uinput_apply(job).await.is_err() {
-                            hbb_common::throttled_log!(
+                            hostbase::throttled_log!(
                                 super::display_service::UINPUT_APPLY_LOG_INTERVAL,
                                 error,
                                 "Failed to update mouse resolution: the uinput apply thread is gone"
@@ -562,7 +562,7 @@ pub(super) async fn check_init() -> ResultType<()> {
             // The portal can wait minutes for the user to answer its picker, under the write lock:
             // it serializes inits and orders them with clear(). Wait on a blocking thread, so no
             // tokio worker is parked meanwhile.
-            hbb_common::tokio::task::spawn_blocking(init_displays)
+            hostbase::tokio::task::spawn_blocking(init_displays)
                 .await
                 .map_err(|err| anyhow::anyhow!("Wayland display init task failed: {err}"))??;
         }
@@ -648,7 +648,7 @@ pub(super) async fn get_displays_and_primary() -> ResultType<(Vec<DisplayInfo>, 
         // client had already been given. Properly async, so the executor is never blocked; on any
         // failure the cache serves as before.
         super::drm_capturer::refresh_displays_for_login().await;
-        let snapshot = hbb_common::tokio::task::spawn_blocking(
+        let snapshot = hostbase::tokio::task::spawn_blocking(
             super::drm_capturer::get_display_infos_and_primary,
         )
         .await
@@ -659,7 +659,7 @@ pub(super) async fn get_displays_and_primary() -> ResultType<(Vec<DisplayInfo>, 
     }
     check_init().await?;
     // The read can wait for an init another thread started since: off the worker too.
-    hbb_common::tokio::task::spawn_blocking(|| -> ResultType<(Vec<DisplayInfo>, usize)> {
+    hostbase::tokio::task::spawn_blocking(|| -> ResultType<(Vec<DisplayInfo>, usize)> {
         // Keep one read guard so clear/reinitialization cannot split these across cache snapshots.
         let cap_map = CAP_DISPLAY_INFO.read().unwrap();
         if let Some(addr) = cap_map.values().next() {
@@ -736,7 +736,7 @@ pub(super) fn try_close_portal_session() {
         }) {
         Ok(close) => *closer = Some(close),
         // A peer can drop connections at any rate.
-        Err(err) => hbb_common::throttled_log!(
+        Err(err) => hostbase::throttled_log!(
             std::time::Duration::from_secs(60),
             error,
             "Failed to spawn the portal session close: {}",

@@ -42,8 +42,8 @@ use base::{
 use clipboard::ContextSend;
 use crossbeam_queue::ArrayQueue;
 #[cfg(not(target_os = "ios"))]
-use hbb_common::tokio::sync::mpsc::error::TryRecvError;
-use hbb_common::{
+use hostbase::tokio::sync::mpsc::error::TryRecvError;
+use hostbase::{
     allow_err,
     config::{self, LocalConfig, PeerConfig, TransferSerde},
     get_time, log,
@@ -58,7 +58,7 @@ use hbb_common::{
     Stream,
 };
 #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
-use hbb_common::{tokio::sync::Mutex as TokioMutex, ResultType};
+use hostbase::{tokio::sync::Mutex as TokioMutex, ResultType};
 use scrap::CodecFormat;
 use std::{
     collections::{HashMap, HashSet},
@@ -119,7 +119,7 @@ impl ParsedPeerInfo {
     fn is_support_virtual_display(&self) -> bool {
         self.is_installed
             && self.platform == "Windows"
-            && (self.idd_impl == "rustdesk_idd" || self.idd_impl == "amyuni_idd")
+            && (self.idd_impl == "hostcore_idd" || self.idd_impl == "amyuni_idd")
     }
 }
 
@@ -137,7 +137,7 @@ impl<T: InvokeUiSession> Remote<T> {
             read_jobs: Vec::new(),
             write_jobs: Vec::new(),
             remove_jobs: Default::default(),
-            timer: crate::rustdesk_interval(time::interval(SEC30)),
+            timer: crate::hostcore_interval(time::interval(SEC30)),
             last_update_jobs_status: (Instant::now(), Default::default()),
             is_connected: false,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -281,7 +281,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 let mut rx_clip_client = rx_clip_client_holder.0.lock().await;
 
                 let mut status_timer =
-                    crate::rustdesk_interval(time::interval(Duration::new(1, 0)));
+                    crate::hostcore_interval(time::interval(Duration::new(1, 0)));
                 let mut fps_instant = Instant::now();
 
                 let _keep_it = client::hc_connection(feedback, rendezvous_server, token).await;
@@ -345,7 +345,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                 }
                                 self.update_jobs_status();
                             } else {
-                                self.timer = crate::rustdesk_interval(time::interval_at(Instant::now() + SEC30, SEC30));
+                                self.timer = crate::hostcore_interval(time::interval_at(Instant::now() + SEC30, SEC30));
                             }
                         }
                         _ = status_timer.tick() => {
@@ -452,7 +452,7 @@ impl<T: InvokeUiSession> Remote<T> {
         for job in &mut self.write_jobs {
             if let Err(error) = job.cancel_document().await {
                 const CLEANUP_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(60);
-                hbb_common::throttled_log!(
+                hostbase::throttled_log!(
                     CLEANUP_ERROR_LOG_INTERVAL,
                     warn,
                     "Failed to clean up document transfer {} on disconnect: {}",
@@ -603,7 +603,7 @@ impl<T: InvokeUiSession> Remote<T> {
             // Create a channel to receive error or closed message
             let (tx, rx) = std::sync::mpsc::channel();
             let (tx_audio_data, mut rx_audio_data) =
-                hbb_common::tokio::sync::mpsc::unbounded_channel();
+                hostbase::tokio::sync::mpsc::unbounded_channel();
             // Create a stand-alone inner, add subscribe to audio service
             let conn_id = CLIENT_SERVER.write().unwrap().get_new_id();
             let client_conn_inner = ConnInner::new(conn_id.clone(), Some(tx_audio_data), None);
@@ -923,7 +923,7 @@ impl<T: InvokeUiSession> Remote<T> {
                         if fs::android::is_path(path.as_ref()) {
                             tokio::task::spawn_blocking(read)
                                 .await
-                                .map_err(hbb_common::anyhow::Error::from)
+                                .map_err(hostbase::anyhow::Error::from)
                                 .and_then(|result| result)
                         } else {
                             read()
@@ -970,7 +970,7 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                             let total_size = job.total_size();
                             self.read_jobs.push(job);
-                            self.timer = crate::rustdesk_interval(time::interval(MILLI1));
+                            self.timer = crate::hostcore_interval(time::interval(MILLI1));
                             allow_err!(
                                 peer.send(&fs::new_receive(id, to, file_num, files, total_size))
                                     .await
@@ -1020,7 +1020,7 @@ impl<T: InvokeUiSession> Remote<T> {
                         if fs::android::is_path(path.as_ref()) {
                             tokio::task::spawn_blocking(read)
                                 .await
-                                .map_err(hbb_common::anyhow::Error::from)
+                                .map_err(hostbase::anyhow::Error::from)
                                 .and_then(|result| result)
                         } else {
                             read()
@@ -1058,7 +1058,7 @@ impl<T: InvokeUiSession> Remote<T> {
                             );
                             job.is_last_job = true;
                             self.read_jobs.push(job);
-                            self.timer = crate::rustdesk_interval(time::interval(MILLI1));
+                            self.timer = crate::hostcore_interval(time::interval(MILLI1));
                         }
                     }
                 }
@@ -1196,7 +1196,7 @@ impl<T: InvokeUiSession> Remote<T> {
                             fs::get_recursive_files(&path, include_hidden)
                         })
                         .await
-                        .map_err(hbb_common::anyhow::Error::from)
+                        .map_err(hostbase::anyhow::Error::from)
                         .and_then(|result| result)
                     } else {
                         fs::get_recursive_files(&path, include_hidden)
@@ -1253,7 +1253,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     let result = if fs::android::is_path(path.as_ref()) {
                         tokio::task::spawn_blocking(move || fs::remove_file(&path))
                             .await
-                            .map_err(hbb_common::anyhow::Error::from)
+                            .map_err(hostbase::anyhow::Error::from)
                             .and_then(|result| result)
                     } else {
                         fs::remove_file(&path)
@@ -1286,7 +1286,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     let result = if fs::android::is_path(path.as_ref()) {
                         tokio::task::spawn_blocking(move || fs::create_dir(&path))
                             .await
-                            .map_err(hbb_common::anyhow::Error::from)
+                            .map_err(hostbase::anyhow::Error::from)
                             .and_then(|result| result)
                     } else {
                         fs::create_dir(&path)
@@ -1320,7 +1320,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     let err = if fs::android::is_path(path.as_ref()) {
                         tokio::task::spawn_blocking(move || fs::rename_file(&path, &new_name))
                             .await
-                            .map_err(hbb_common::anyhow::Error::from)
+                            .map_err(hostbase::anyhow::Error::from)
                             .and_then(|result| result)
                     } else {
                         fs::rename_file(&path, &new_name)
@@ -1525,7 +1525,7 @@ impl<T: InvokeUiSession> Remote<T> {
             return;
         }
         let lc = self.handler.lc.read().unwrap();
-        if lc.version >= hbb_common::get_version_number("1.2.4")
+        if lc.version >= hostbase::get_version_number("1.2.4")
             && lc.get_toggle_option("privacy-mode")
         {
             let impl_key = lc.get_option("privacy-mode-impl-key");
@@ -1680,13 +1680,13 @@ impl<T: InvokeUiSession> Remote<T> {
         if self.peer_info.support_view_camera {
             return true;
         }
-        if hbb_common::get_version_number(&peer_version) < hbb_common::get_version_number("1.3.9")
+        if hostbase::get_version_number(&peer_version) < hostbase::get_version_number("1.3.9")
             && (peer_platform == "Windows" || peer_platform == "Linux")
         {
             self.handler.msgbox(
                 "error",
                 "Download new version",
-                "upgrade_remote_rustdesk_client_to_{1.3.9}_tip",
+                "upgrade_remote_hostcore_client_to_{1.3.9}_tip",
                 "",
             );
         } else {
@@ -1699,7 +1699,7 @@ impl<T: InvokeUiSession> Remote<T> {
         if self.peer_info.support_terminal {
             return true;
         }
-        if hbb_common::get_version_number(&peer_version) < hbb_common::get_version_number("1.4.1") {
+        if hostbase::get_version_number(&peer_version) < hostbase::get_version_number("1.4.1") {
             self.handler.msgbox(
                 "error",
                 "Remote terminal not supported",
@@ -1902,7 +1902,7 @@ impl<T: InvokeUiSession> Remote<T> {
                         #[cfg(target_os = "ios")]
                         {
                             let content = if cb.compress {
-                                hbb_common::compress::decompress(&cb.content)
+                                hostbase::compress::decompress(&cb.content)
                             } else {
                                 cb.content.into()
                             };
@@ -1945,7 +1945,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                 .find(|c| c.format.enum_value() == Ok(ClipboardFormat::Text))
                             {
                                 let content = if cb.compress {
-                                    hbb_common::compress::decompress(&cb.content)
+                                    hostbase::compress::decompress(&cb.content)
                                 } else {
                                     cb.content.to_vec()
                                 };
@@ -2093,7 +2093,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                                     )
                                                 })
                                                 .await
-                                                .map_err(hbb_common::anyhow::Error::from)
+                                                .map_err(hostbase::anyhow::Error::from)
                                                 .and_then(|result| result)
                                             } else {
                                                 job.download_digest(is_support_resume, &digest)
@@ -2261,7 +2261,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                 if let Err(error) = job.cancel_document().await {
                                     const CLEANUP_ERROR_LOG_INTERVAL: Duration =
                                         Duration::from_secs(60);
-                                    hbb_common::throttled_log!(
+                                    hostbase::throttled_log!(
                                         CLEANUP_ERROR_LOG_INTERVAL,
                                         warn,
                                         "Failed to clean up document transfer {}: {}",
@@ -3038,13 +3038,13 @@ fn cursor_shape(id: u64, cd: &CursorData, compressed: &[u8]) -> CursorData {
 
 /// The RGBA of a shape kept by `Session::cursor_shapes`, for the UI to draw it again.
 #[cfg(any(feature = "flutter", test))]
-pub(crate) fn kept_cursor_rgba(shape: CursorData) -> hbb_common::ResultType<CursorData> {
+pub(crate) fn kept_cursor_rgba(shape: CursorData) -> hostbase::ResultType<CursorData> {
     decode_cursor_data(shape)
 }
 
 // Both UI handlers receive validated, uncompressed RGBA from the receive loop.
-fn decode_cursor_data(data: CursorData) -> hbb_common::ResultType<CursorData> {
-    use hbb_common::{anyhow::anyhow, bail};
+fn decode_cursor_data(data: CursorData) -> hostbase::ResultType<CursorData> {
+    use hostbase::{anyhow::anyhow, bail};
 
     // Limit decoded cursor data to 1 MiB before JSON serialization.
     const MAX_CURSOR_SIZE: i32 = 512;
@@ -3189,23 +3189,23 @@ mod tests {
     /// A round's `Remote` over a loopback pair, before any login: what it sends to `peer`
     /// arrives at `far`.
     async fn remote_and_peer() -> (Remote<FlutterHandler>, Stream, Stream) {
-        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
+        let listener = hostbase::tcp::new_listener("127.0.0.1:0", false)
             .await
             .unwrap();
         let addr = listener.local_addr().unwrap();
         let (peer, accepted) = tokio::join!(
-            hbb_common::socket_client::connect_tcp(addr.to_string(), 3000),
+            hostbase::socket_client::connect_tcp(addr.to_string(), 3000),
             listener.accept()
         );
         let (accepted, far_addr) = accepted.unwrap();
-        let far = Stream::Tcp(hbb_common::tcp::FramedStream::from(accepted, far_addr));
+        let far = Stream::Tcp(hostbase::tcp::FramedStream::from(accepted, far_addr));
         let (sender, receiver) = mpsc::unbounded_channel::<Data>();
         let remote = Remote::new(Session::<FlutterHandler>::default(), receiver, sender);
         (remote, peer.unwrap(), far)
     }
 
     async fn arrives(far: &mut Stream) -> bool {
-        matches!(hbb_common::timeout(300, far.next()).await, Ok(Some(Ok(_))))
+        matches!(hostbase::timeout(300, far.next()).await, Ok(Some(Ok(_))))
     }
 
     fn clipboard() -> Data {
@@ -3328,7 +3328,7 @@ mod kept_cursor_tests {
             id: 1,
             width,
             height,
-            colors: hbb_common::compress::compress(&rgba).into(),
+            colors: hostbase::compress::compress(&rgba).into(),
             ..Default::default()
         }
     }
@@ -3341,7 +3341,7 @@ mod kept_cursor_tests {
             "over the size cap"
         );
         let mut bomb = compressed(4, 4);
-        bomb.colors = hbb_common::compress::compress(&vec![0u8; 1 << 20]).into();
+        bomb.colors = hostbase::compress::compress(&vec![0u8; 1 << 20]).into();
         assert!(kept_cursor_rgba(bomb).is_err(), "more pixels than its size");
     }
 }

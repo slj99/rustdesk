@@ -1,5 +1,5 @@
 use super::*;
-use hbb_common::{
+use hostbase::{
     password_security::{decrypt_str_or_original, encrypt_str_or_original},
     sodiumoxide::base64,
 };
@@ -10,7 +10,7 @@ pub(super) async fn legacy_settings_survive_saving() {
         .finish(DeviceInfo::default())
         .await
         .unwrap();
-    let now = hbb_common::get_time();
+    let now = hostbase::get_time();
     let day = super::super::policy::DAY_MILLIS;
     let info = DeviceInfo {
         time: now - 7 * day,
@@ -114,7 +114,7 @@ pub(super) async fn expiration_changes_preserve_grants() {
         let attempt = begin_enrollment().await;
         let token = attempt.finish(DeviceInfo::default()).await.unwrap();
         let pending = begin_enrollment().await;
-        let now = hbb_common::get_time();
+        let now = hostbase::get_time();
         let previous = expires_at(now, remaining);
         {
             let storage = super::super::storage().unwrap();
@@ -139,7 +139,7 @@ pub(super) async fn expiration_changes_preserve_grants() {
             assert_eq!(expiry, previous);
         } else {
             assert!(expiry >= expires_at(now, days.parse().unwrap()));
-            assert!(expiry <= expires_at(hbb_common::get_time(), days.parse().unwrap()));
+            assert!(expiry <= expires_at(hostbase::get_time(), days.parse().unwrap()));
         }
         pending.finish(DeviceInfo::default()).await.unwrap();
         authority::request(Request::Clear).await.unwrap();
@@ -152,7 +152,7 @@ pub(super) async fn expiration_changes_preserve_grants() {
 pub(super) async fn renewal_preserves_authorization(token: &[u8]) {
     let attempt = begin_enrollment().await;
     let other_token = attempt.finish(DeviceInfo::default()).await.unwrap();
-    let now = hbb_common::get_time();
+    let now = hostbase::get_time();
     {
         let storage = super::super::storage().unwrap();
         let mut grants = storage.read().unwrap();
@@ -175,7 +175,7 @@ pub(super) async fn renewal_preserves_authorization(token: &[u8]) {
     let after = devices().await;
     let expires_at = after[0]["expires_at"].as_i64().unwrap();
     assert!(expires_at >= super::super::policy::expires_at(now, 90));
-    assert!(expires_at <= super::super::policy::expires_at(hbb_common::get_time(), 90));
+    assert!(expires_at <= super::super::policy::expires_at(hostbase::get_time(), 90));
     assert_eq!(after[0]["time"], before[0]["time"]);
     assert_eq!(after[1], before[1]);
     for token in [token, other_token.as_slice()] {
@@ -254,12 +254,12 @@ fn explicit_expiry_is_enforced_and_never_expiring_grants_can_be_revoked() {
 pub(super) fn malformed_host_field_preserves_authentication() {
     let path = Config2::file();
     let saved = fs::read_to_string(&path).unwrap();
-    let mut value: hbb_common::toml::Value = hbb_common::toml::from_str(&saved).unwrap();
+    let mut value: hostbase::toml::Value = hostbase::toml::from_str(&saved).unwrap();
     value.as_table_mut().unwrap().insert(
         "trusted_devices_v2".into(),
-        hbb_common::toml::Value::Integer(123),
+        hostbase::toml::Value::Integer(123),
     );
-    let malformed = hbb_common::toml::to_string(&value).unwrap();
+    let malformed = hostbase::toml::to_string(&value).unwrap();
     fs::write(&path, &malformed).unwrap();
 
     let credential = Config2::get_trusted_devices_v2();
@@ -268,7 +268,7 @@ pub(super) fn malformed_host_field_preserves_authentication() {
     fs::write(&path, saved).unwrap();
 
     assert!(credential.is_err());
-    let after_save: Config2 = hbb_common::toml::from_str(&after_save).unwrap();
+    let after_save: Config2 = hostbase::toml::from_str(&after_save).unwrap();
     assert_eq!(after_save.options["trusted-device-field-test"], "Y");
     assert_eq!(
         after_save.options.get("2fa"),

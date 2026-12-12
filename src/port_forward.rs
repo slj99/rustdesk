@@ -2,7 +2,7 @@ use std::sync::{Arc, RwLock};
 
 use crate::client::*;
 use crate::port_forward_mux::{Claim, Tunnel, CHANNEL_WINDOW};
-use hbb_common::{
+use hostbase::{
     allow_err, bail,
     config::READ_TIMEOUT,
     futures::{SinkExt, StreamExt},
@@ -578,7 +578,7 @@ fn take_socket(forward: Framed<TcpStream, BytesCodec>, mut prebuf: Vec<u8>) -> (
 
 /// The controlling side's `enable-port-forward-mux`: on unless set to `N`.
 pub fn mux_enabled() -> bool {
-    use hbb_common::config::{option2bool, LocalConfig};
+    use hostbase::config::{option2bool, LocalConfig};
     use base::config::keys;
     option2bool(
         keys::OPTION_ENABLE_PORT_FORWARD_MUX,
@@ -634,7 +634,7 @@ async fn run_forward(forward: Framed<TcpStream, BytesCodec>, stream: Stream) -> 
 mod login_tests {
     use super::*;
     use async_trait::async_trait;
-    use hbb_common::{
+    use hostbase::{
         tcp::FramedStream,
         tokio::time::{sleep, Duration},
     };

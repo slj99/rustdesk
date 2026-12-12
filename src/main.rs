@@ -3,7 +3,7 @@
     windows_subsystem = "windows"
 )]
 
-use librustdesk::*;
+use hostcore::*;
 
 // Hard-deleted in this branch: the sciter UI (`src/ui*`) and with it the
 // non-Flutter `main()` / `ui::start` path. This build is Flutter-only (the
@@ -41,7 +41,7 @@ fn main() -> std::process::ExitCode {
         }
         Some(core_main::CoreMainAction::ExitFailure(err)) => {
             eprintln!("Command failed: {err}");
-            hbb_common::log::error!("Command failed: {err}");
+            hostbase::log::error!("Command failed: {err}");
             std::process::ExitCode::FAILURE
         }
         None => std::process::ExitCode::SUCCESS,

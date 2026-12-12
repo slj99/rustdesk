@@ -1,5 +1,5 @@
 use super::{PrivacyMode, PrivacyModeState};
-use hbb_common::{anyhow::anyhow, ResultType};
+use hostbase::{anyhow::anyhow, ResultType};
 
 extern "C" {
     fn MacSetPrivacyMode(on: bool) -> bool;
@@ -85,7 +85,7 @@ impl Drop for PrivacyModeImpl {
 pub fn turn_off_before_lock(conn_id: i32) {
     if super::get_privacy_mode_conn_id() == Some(conn_id) {
         if let Some(Err(e)) = super::turn_off_privacy(conn_id, None) {
-            hbb_common::log::error!("Failed to turn off privacy mode before locking: {}", e);
+            hostbase::log::error!("Failed to turn off privacy mode before locking: {}", e);
         }
     }
 }

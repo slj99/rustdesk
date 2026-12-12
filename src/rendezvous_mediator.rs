@@ -11,7 +11,7 @@ use std::{
 
 use uuid::Uuid;
 
-use hbb_common::{
+use hostbase::{
     allow_err,
     anyhow::{self, bail},
     config::{self, option2bool, use_ws, Config, CONNECT_TIMEOUT, REG_INTERVAL, RENDEZVOUS_PORT},
@@ -192,12 +192,12 @@ const ICE_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60)
 /// A declined punch is one line a minute, carrying the number it stands for, for the same
 /// reason: the peer decides how often it asks.
 const PUNCH_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
-static UNKNOWN_ICE_SESSION_LOG: hbb_common::log_throttle::LogThrottle =
-    hbb_common::log_throttle::LogThrottle::new(ICE_LOG_INTERVAL);
-static REJECTED_REMOTE_ICE_LOG: hbb_common::log_throttle::LogThrottle =
-    hbb_common::log_throttle::LogThrottle::new(ICE_LOG_INTERVAL);
-static FULL_ICE_QUEUE_LOG: hbb_common::log_throttle::LogThrottle =
-    hbb_common::log_throttle::LogThrottle::new(ICE_LOG_INTERVAL);
+static UNKNOWN_ICE_SESSION_LOG: hostbase::log_throttle::LogThrottle =
+    hostbase::log_throttle::LogThrottle::new(ICE_LOG_INTERVAL);
+static REJECTED_REMOTE_ICE_LOG: hostbase::log_throttle::LogThrottle =
+    hostbase::log_throttle::LogThrottle::new(ICE_LOG_INTERVAL);
+static FULL_ICE_QUEUE_LOG: hostbase::log_throttle::LogThrottle =
+    hostbase::log_throttle::LogThrottle::new(ICE_LOG_INTERVAL);
 
 struct IceRoute {
     tx: mpsc::Sender<String>,
@@ -423,7 +423,7 @@ impl RendezvousMediator {
             keep_alive: crate::DEFAULT_KEEP_ALIVE,
         };
 
-        let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
+        let mut timer = crate::hostcore_interval(interval(crate::TIMER_OUT));
         const MIN_REG_TIMEOUT: i64 = 3_000;
         const MAX_REG_TIMEOUT: i64 = 30_000;
         let mut reg_timeout = MIN_REG_TIMEOUT;
@@ -564,7 +564,10 @@ impl RendezvousMediator {
                     }
                     Ok(register_pk_response::Result::NOT_DEPLOYED) => {
                         if !NEEDS_DEPLOY.load(Ordering::SeqCst) {
-                            log::warn!("Server requires deployment. Run `rustdesk --deploy --token <api_token>` on this device.");
+                            log::warn!(
+                                "Server requires deployment. Run `{} --deploy --token <api_token>` on this device.",
+                                crate::get_app_name()
+                            );
                         }
                         NEEDS_DEPLOY.store(true, Ordering::SeqCst);
                         // Clear key_confirmed so the UI reflects the truth: this device is
@@ -636,7 +639,7 @@ impl RendezvousMediator {
 
     pub async fn start_tcp(server: ServerPtr, host: String) -> ResultType<()> {
         let host = check_port(&host, RENDEZVOUS_PORT);
-        log::info!("start tcp: {}", hbb_common::websocket::check_ws(&host));
+        log::info!("start tcp: {}", hostbase::websocket::check_ws(&host));
         let mut conn = connect_tcp(host.clone(), CONNECT_TIMEOUT).await?;
         let key = crate::get_key(true).await;
         crate::secure_tcp(&mut conn, &key).await?;
@@ -646,7 +649,7 @@ impl RendezvousMediator {
             host_prefix: Self::get_host_prefix(&host),
             keep_alive: crate::DEFAULT_KEEP_ALIVE,
         };
-        let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
+        let mut timer = crate::hostcore_interval(interval(crate::TIMER_OUT));
         let mut last_register_sent: Option<Instant> = None;
         let mut last_recv_msg = Instant::now();
         // we won't support connecting to multiple rendzvous servers any more, so we can use a global variable here.
@@ -708,7 +711,7 @@ impl RendezvousMediator {
 
     async fn handle_request_relay(&self, rr: RequestRelay, server: ServerPtr) -> ResultType<()> {
         if let Err(err) = self.check_relay_request(&rr, Instant::now()) {
-            hbb_common::throttled_log!(PUNCH_LOG_INTERVAL, warn, "Ignored relay request: {}", err);
+            hostbase::throttled_log!(PUNCH_LOG_INTERVAL, warn, "Ignored relay request: {}", err);
             return Ok(());
         }
         let addr = AddrMangle::decode(&rr.socket_addr);
@@ -810,7 +813,7 @@ impl RendezvousMediator {
         if last.0 == addr && last.1.elapsed().as_millis() < 100 {
             return Ok(());
         }
-        let peer_addr_v6 = hbb_common::AddrMangle::decode(&fla.socket_addr_v6);
+        let peer_addr_v6 = hostbase::AddrMangle::decode(&fla.socket_addr_v6);
         let relay_server = self.get_relay_server(fla.relay_server.clone());
         remember_reported_relay(&relay_server, Instant::now());
         let relay = use_ws() || Config::is_proxy();
@@ -873,7 +876,7 @@ impl RendezvousMediator {
         // The listen this opens waits for the peer like a TCP punch and is declined like one; the
         // caller then relays, as it does when the listen fails for any other reason.
         let Some(slot) = TCP_PUNCHES.take() else {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 PUNCH_LOG_INTERVAL,
                 warn,
                 "declined a LAN listen: {} TCP punches already in flight",
@@ -917,7 +920,7 @@ impl RendezvousMediator {
         meta: ConnectionMeta,
     ) -> ResultType<String> {
         let Some(slot) = AnswererSlot::take() else {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 ICE_LOG_INTERVAL,
                 warn,
                 "declined a WebRTC offer: {} answerers already in flight",
@@ -1100,7 +1103,7 @@ impl RendezvousMediator {
         if last.0 == peer_addr && last.1.elapsed().as_millis() < 100 {
             return Ok(());
         }
-        let peer_addr_v6 = hbb_common::AddrMangle::decode(&ph.socket_addr_v6);
+        let peer_addr_v6 = hostbase::AddrMangle::decode(&ph.socket_addr_v6);
         let local_proxy = use_ws() || Config::is_proxy();
         let relay = local_proxy || ph.force_relay;
         let mut socket_addr_v6 = Default::default();
@@ -1184,7 +1187,7 @@ impl RendezvousMediator {
                 )
                 .await;
         }
-        use hbb_common::protobuf::Enum;
+        use hostbase::protobuf::Enum;
         let nat_type = NatType::from_i32(Config::get_nat_type()).unwrap_or(NatType::UNKNOWN_NAT);
         let msg_punch = PunchHoleSent {
             socket_addr: ph.socket_addr,
@@ -1237,7 +1240,7 @@ impl RendezvousMediator {
         // The reply went out above: declined is the listen alone, so the controller's TCP attempt
         // meets nothing and its v6 one goes on.
         let Some(slot) = slot_tcp else {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 PUNCH_LOG_INTERVAL,
                 warn,
                 "declined a TCP punch: {} TCP punches already in flight",
@@ -1267,7 +1270,7 @@ impl RendezvousMediator {
         // resends, and the controller re-asks on its own. Its v4 attempt at a mapping that no
         // longer answers fails on its own while its other transports go on.
         let Some(slot) = slot else {
-            hbb_common::throttled_log!(
+            hostbase::throttled_log!(
                 PUNCH_LOG_INTERVAL,
                 warn,
                 "declined a UDP punch: {} UDP punches already in flight",
@@ -1278,8 +1281,8 @@ impl RendezvousMediator {
         let socket_cloned = socket.clone();
         tokio::spawn(async move {
             for _ in 0..2 {
-                let tm = (hbb_common::time_based_rand() % 20 + 10) as f32 / 1000.;
-                hbb_common::sleep(tm).await;
+                let tm = (hostbase::time_based_rand() % 20 + 10) as f32 / 1000.;
+                hostbase::sleep(tm).await;
                 socket.send_to(&data, addr).await.ok();
             }
         });
@@ -1313,7 +1316,7 @@ impl RendezvousMediator {
         }
         let mut msg_out = Message::new();
         let pk = Config::get_key_pair().1;
-        let uuid = hbb_common::get_uuid();
+        let uuid = hostbase::get_uuid();
         let id = Config::get_id();
         msg_out.set_register_pk(RegisterPk {
             id,
@@ -1418,7 +1421,7 @@ async fn direct_server(server: ServerPtr) {
         ) || option2bool("stop-service", &Config::get_option("stop-service"));
         if !disabled && listener.is_none() {
             port = get_direct_port();
-            match hbb_common::tcp::listen_any(port as _).await {
+            match hostbase::tcp::listen_any(port as _).await {
                 Ok(l) => {
                     listener = Some(l);
                     log::info!(
@@ -1448,7 +1451,7 @@ async fn direct_server(server: ServerPtr) {
                 listener = None;
                 continue;
             }
-            if let Ok(Ok((stream, addr))) = hbb_common::timeout(1000, l.accept()).await {
+            if let Ok(Ok((stream, addr))) = hostbase::timeout(1000, l.accept()).await {
                 stream.set_nodelay(true).ok();
                 log::info!("direct access from {}", addr);
                 let local_addr = stream
@@ -1459,7 +1462,7 @@ async fn direct_server(server: ServerPtr) {
                     allow_err!(
                         crate::server::create_tcp_connection(
                             server,
-                            hbb_common::Stream::from(stream, local_addr),
+                            hostbase::Stream::from(stream, local_addr),
                             addr,
                             false,
                             ConnectionMeta::default(), // Direct connections don't have server-side user context.
@@ -1500,7 +1503,7 @@ async fn start_ipv6(
     // Declining leaves the v4 path to carry the connection, as it already does wherever this
     // machine has no public IPv6 address.
     let Some(slot) = slot else {
-        hbb_common::throttled_log!(
+        hostbase::throttled_log!(
             PUNCH_LOG_INTERVAL,
             warn,
             "declined an IPv6 punch: {} UDP punches already in flight",
@@ -1605,10 +1608,10 @@ async fn punch_tcp_until_connected(
     meta: ConnectionMeta,
     slot: PunchSlot,
 ) {
-    use hbb_common::tcp::new_listener;
+    use hostbase::tcp::new_listener;
     // Shadows the module's `std::time::Instant`: the deadline is held against tokio's sleeps and
     // timeouts, so it runs on their clock.
-    use hbb_common::tokio::time::Instant;
+    use hostbase::tokio::time::Instant;
 
     // Not fatal on its own - the punch below can still meet the controller's SYN without it, and
     // that half is the one a listener the OS refused to bind could not have covered anyway.
@@ -1643,7 +1646,7 @@ async fn punch_tcp_until_connected(
             if left == 0 {
                 break;
             }
-            match hbb_common::timeout(left, listener.accept()).await {
+            match hostbase::timeout(left, listener.accept()).await {
                 // Not filtered by address, as `accept_connection` never did: hbbs saw the
                 // controller through one mapping and a NAT that pools its external addresses may
                 // dial us from another, and what keeps `meta`'s control permissions from a second
@@ -1695,7 +1698,7 @@ where
     F: FnMut(u64) -> Fut,
     Fut: std::future::Future<Output = ResultType<T>>,
 {
-    use hbb_common::tokio::time::Instant;
+    use hostbase::tokio::time::Instant;
 
     let mut interval = PUNCH_INTERVAL;
     let mut round = 0;
@@ -1793,7 +1796,7 @@ mod tests {
         CONNECT_TIMEOUT, MANUAL_RESTARTED, MANUAL_RESTART_NOTIFY, MAX_WEBRTC_ANSWERERS,
         SHOULD_EXIT, TCP_PUNCHES, UDP_PUNCHES,
     };
-    use hbb_common::protobuf::Message as _;
+    use hostbase::protobuf::Message as _;
 
     #[tokio::test]
     async fn manual_restart_interrupts_retry_wait() {
@@ -1803,7 +1806,7 @@ mod tests {
             MANUAL_RESTART_NOTIFY.notified(),
         );
         tokio::pin!(waiting);
-        assert!(hbb_common::futures::poll!(waiting.as_mut()).is_pending());
+        assert!(hostbase::futures::poll!(waiting.as_mut()).is_pending());
 
         RendezvousMediator::restart();
         let result = tokio::time::timeout(WAKE_TIMEOUT, waiting).await;
@@ -1859,7 +1862,7 @@ mod tests {
             .await
             .expect("declined is not an error, and not a listen");
         let mut buf = [0u8; 4096];
-        let (n, _) = hbb_common::timeout(3000, hbbs.recv_from(&mut buf))
+        let (n, _) = hostbase::timeout(3000, hbbs.recv_from(&mut buf))
             .await
             .expect("the reply must reach hbbs")
             .unwrap();
@@ -1904,7 +1907,7 @@ mod tests {
     /// build listens on. The port is part of the build's identity, so a test must not
     /// write it out.
     fn relay_addr(host: &str) -> String {
-        format!("{host}:{}", hbb_common::config::RELAY_PORT)
+        format!("{host}:{}", hostbase::config::RELAY_PORT)
     }
 
     #[test]

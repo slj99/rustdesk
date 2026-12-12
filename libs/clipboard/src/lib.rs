@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex, RwLock};
     target_os = "windows",
     all(target_os = "macos", feature = "unix-file-copy-paste")
 ))]
-use hbb_common::ResultType;
+use hostbase::ResultType;
 #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
-use hbb_common::{allow_err, log};
-use hbb_common::{
+use hostbase::{allow_err, log};
+use hostbase::{
     lazy_static,
     tokio::sync::{
         mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},

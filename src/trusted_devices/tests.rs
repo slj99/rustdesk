@@ -4,7 +4,7 @@ use super::{
     config, host, random_token, token_verifier, DeviceInfo, Grants, TOKEN_BYTES,
 };
 use base::config::keys;
-use hbb_common::{
+use hostbase::{
     config::{Config, Config2, PeerConfig},
     sodiumoxide::crypto::hash::sha256,
 };
@@ -19,7 +19,7 @@ const PASSWORD: &str = "permanent-test-password";
 pub(crate) fn initialize_config() {
     static INITIALIZED: std::sync::Once = std::sync::Once::new();
     INITIALIZED.call_once(|| {
-        *hbb_common::config::APP_NAME.write().unwrap() =
+        *hostbase::config::APP_NAME.write().unwrap() =
             format!("RustDeskV2Test{}", uuid::Uuid::new_v4());
     });
 }
@@ -27,7 +27,7 @@ pub(crate) fn initialize_config() {
 fn proof(password: &str, token: &[u8]) -> host::LoginProof {
     let salt = Config::get_effective_permanent_password_salt();
     let challenge = "trusted-device-test".to_owned();
-    let mut material = hbb_common::config::compute_permanent_password_h1(password, &salt).to_vec();
+    let mut material = hostbase::config::compute_permanent_password_h1(password, &salt).to_vec();
     material.extend_from_slice(challenge.as_bytes());
     host::LoginProof {
         password: sha256::hash(&material).0.to_vec(),
@@ -76,7 +76,7 @@ fn legacy_proof(hwid: &[u8], info: &DeviceInfo, supports_v2: bool) -> host::Logi
     }
 }
 
-#[hbb_common::tokio::test]
+#[hostbase::tokio::test]
 async fn password_and_configuration_revocation_gate_real_persisted_grants() {
     let mut options = configure();
     #[cfg(windows)]
@@ -149,7 +149,7 @@ async fn unavailable_grants_keep_password_totp_available() {
     fs::write(&path, b"\xff").unwrap();
     Config::set_option("trusted-device-test-option".into(), "N".into());
     let after_save: Config2 =
-        hbb_common::toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        hostbase::toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(after_save.options["trusted-device-test-option"], "N");
     assert!(Config2::get_trusted_devices_v2().unwrap().is_empty());
     assert!(!is_trusted(&token).await);
@@ -189,7 +189,7 @@ async fn service_operations_share_and_revoke_persisted_grants() {
     assert!(valid);
     let remaining = remaining.unwrap();
     remaining.check().await.unwrap();
-    let stale_config: Config2 = hbb_common::config::load_path(Config2::file());
+    let stale_config: Config2 = hostbase::config::load_path(Config2::file());
     assert_eq!(configuration::devices().await.len(), 1);
     authority::request(Request::Clear).await.unwrap();
     // Ordinary settings saves must not restore grants from a stale snapshot.

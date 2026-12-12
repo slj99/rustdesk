@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter_hbb/generated_bridge.dart';
-import 'package:flutter_hbb/models/file_model.dart';
-import 'package:flutter_hbb/models/model.dart';
-import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:hostcore_app/generated_bridge.dart';
+import 'package:hostcore_app/models/file_model.dart';
+import 'package:hostcore_app/models/model.dart';
+import 'package:hostcore_app/models/platform_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
@@ -50,7 +50,7 @@ class _SentRead {
   const _SentRead(this.path, this.includeHidden);
 }
 
-class _FileBinding extends Fake implements RustdeskImpl {
+class _FileBinding extends Fake implements HostcoreImpl {
   int _jobId = 0;
   final emptyDirsDispatch = Completer<void>();
 
@@ -110,7 +110,7 @@ class _DeletingController extends FileController {
 void main() {
   for (final scenario in ['completion', 'reconnect', 'dispatch reconnect']) {
     testWidgets('SAF retry after $scenario', (tester) async {
-      const path = '/@rustdesk/tree/grant/root';
+      const path = '/@hostcore/tree/grant/root';
       final response = jsonEncode({
         'path': path,
         'empty_dirs': [jsonDecode(_directoryJson('$path/empty'))],
