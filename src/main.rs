@@ -8,7 +8,7 @@ use hostcore::*;
 // Hard-deleted in this branch: the sciter UI (`src/ui*`) and with it the
 // non-Flutter `main()` / `ui::start` path. This build is Flutter-only (the
 // `flutter` feature is in `default` now): the desktop entry points are the
-// platform runners, which call `rustdesk_core_main[_args]` (src/flutter.rs) and
+// platform runners, which call `hostcore_main[_args]` (src/flutter.rs) and
 // get a null/false return in a stealth build, i.e. no window and no Flutter
 // engine at all. Windows `--service-control` never reaches Rust here, the C++
 // runner handles it (flutter/windows/runner/service_control.h:159).
@@ -35,7 +35,7 @@ fn main() -> std::process::ExitCode {
         Some(core_main::CoreMainAction::StartUi(_)) => {
             eprintln!(
                 "This build has no built-in UI: run the Flutter runner \
-                 (flutter/build/.../rustdesk.exe) or build with `--features flutter`."
+                 (flutter/build/.../hostcore.exe) or build with `--features flutter`."
             );
             std::process::ExitCode::FAILURE
         }

@@ -29,8 +29,8 @@ param(
     [string]$Features = 'flutter,hwcodec',
     [switch]$NoStealth,
     # identity of this build ("" = keep upstream's name and ports). Same single source of
-    # truth as the soft branch: stealth/identity-env.ps1 -> RUSTDESK_STEALTH_* env vars, read
-    # by libs/hbb_common/build.rs, build.rs and libs/portable/build.rs, and by
+    # truth as the soft branch: stealth/identity-env.ps1 -> HOSTCORE_STEALTH_* env vars, read
+    # by libs/hostbase/build.rs, build.rs and libs/portable/build.rs, and by
     # flutter/android/app/build.gradle for the apk package/label.
     [string]$App = 'DeskRelay',
     [string]$Org = 'com.deskrelay',
@@ -65,10 +65,10 @@ if (-not $KeepBranding) {
 }
 
 # read by option_env!() in src/stealth.rs
-$env:RUSTDESK_STEALTH_SERVER = $Server
-$env:RUSTDESK_STEALTH_KEY = $Key
-$env:RUSTDESK_STEALTH_API = $Api
-$env:RUSTDESK_STEALTH_RELAY = $Relay
+$env:HOSTCORE_STEALTH_SERVER = $Server
+$env:HOSTCORE_STEALTH_KEY = $Key
+$env:HOSTCORE_STEALTH_API = $Api
+$env:HOSTCORE_STEALTH_RELAY = $Relay
 if ($Server) { Write-Host "baked server: $Server (key $(if ($Key) { 'set' } else { 'empty' }))" }
 
 # `flutter` is in the default feature set on this branch; stealth is opt-in here so
@@ -91,7 +91,7 @@ $out = Join-Path $root 'flutter\build\windows\x64\runner\Release'
 Write-Host ""
 Write-Host "built: $out"
 Write-Host "no sciter.dll / no tray process / no whiteboard in that folder"
-Write-Host "one-time authorization (elevated):  $out\rustdesk.exe --silent-install"
-Write-Host "                                  then: rustdesk.exe --stealth authorize --password <pw>"
-Write-Host "check predefined server:          rustdesk.exe --stealth status"
-Write-Host "optional: rename rustdesk.exe to a neutral name before installing (service/shortcut names follow it)"
+Write-Host "one-time authorization (elevated):  $out\hostcore.exe --silent-install"
+Write-Host "                                  then: hostcore.exe --stealth authorize --password <pw>"
+Write-Host "check predefined server:          hostcore.exe --stealth status"
+Write-Host "optional: rename hostcore.exe to a neutral name before installing (service/shortcut names follow it)"
