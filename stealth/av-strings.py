@@ -233,6 +233,8 @@ PROTECTED = ("build/av-gate.ps1", "build/strings-scan.ps1", "build/av-scan.ps1",
              "stealth/av-gitdeps-census.py",
              # same reason: this tool spells the banned words it rewrites
              "stealth/av-scrub.py",
+             # also quotes the upstream spellings, as the names it detects
+             "stealth/bridge-hygiene.ps1",
              "stealth/lang-brand-placeholder.py",
              "stealth/README.md", "stealth/REVIEW.md")
 CODE_EXT = (".rs", ".dart", ".kt", ".java", ".cpp", ".cc", ".c", ".h", ".hpp",

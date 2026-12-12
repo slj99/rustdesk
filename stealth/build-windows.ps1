@@ -96,6 +96,12 @@ if ($SkipFlutter) { return }
 . (Join-Path $PSScriptRoot 'cmake-hygiene.ps1')
 Clear-StaleFlutterCMake -Root $root -Platform windows | Out-Null
 
+# The generated dart bridge is gitignored (CI generates it, see bridge.yml), so a tree
+# that has one from before the rename keeps the pre-rename class and FFI symbol names
+# and the dart front end fails with ~190 "Type '<new>Impl' not found" errors.
+. (Join-Path $PSScriptRoot 'bridge-hygiene.ps1')
+[void](Test-StealthBridge -Root $root)
+
 Set-Location (Join-Path $root 'flutter')
 flutter pub get
 if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed" }

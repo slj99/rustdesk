@@ -433,6 +433,11 @@ if ($Only -in @('all', 'apk')) {
         Set-Content -Path $g -Value ((Get-Content $g) -replace 'signingConfigs\.release', 'signingConfigs.debug') -Encoding ASCII
         "  gradle: heap + debug signing + download retries patched"
     }
+    # gitignored generated dart API: on a fresh tree it comes from CI's generate_bridge
+    # job, on a local tree it can be a leftover from before the rename. See
+    # stealth/bridge-hygiene.ps1.
+    . (Join-Path $PSScriptRoot 'bridge-hygiene.ps1')
+    [void](Test-StealthBridge -Root $Tree)
     Push-Location (Join-Path $Tree 'flutter')
     [void](Step 'pubget' "call `"$flutter\bin\flutter.bat`" pub get --enforce-lockfile")
     [void](Step 'apk' "call `"$flutter\bin\flutter.bat`" build apk --release --target-platform $($m.platform) --split-per-abi")
