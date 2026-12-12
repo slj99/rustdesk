@@ -188,7 +188,9 @@ PROTECTED = ("build/av-gate.ps1", "build/strings-scan.ps1", "build/av-scan.ps1",
              # the census quotes the *upstream* spellings it is looking for (hwcodec's
              # `RUSTDESK_HWCODEC_*` env names); renaming the quote would describe a
              # variable that does not exist
-             "stealth/av-gitdeps-census.py")
+             "stealth/av-gitdeps-census.py",
+             # same reason: it spells the banned words it rewrites
+             "stealth/av-scrub.py")
 CODE_EXT = (".rs", ".dart", ".kt", ".java", ".cpp", ".cc", ".c", ".h", ".hpp",
             ".swift", ".txt", ".cmake", ".gradle", ".ps1", ".sh", ".py", ".yml",
             ".yaml", ".toml", ".rc", ".inf", ".nsi", ".xml", ".pbxproj", ".proto")
