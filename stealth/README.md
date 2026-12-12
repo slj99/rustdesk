@@ -610,6 +610,25 @@ stealth\build-macos-cross.ps1 -Tree E:\work\rustdesk-hard -Arch arm64 -Only buil
 6. 跑本机 cargo 前必须设 `VCPKG_ROOT`（`magnum-opus` 的 build.rs 直接 `env::var("VCPKG_ROOT").unwrap()`）。
 7. 已知无害告警：`patch for the non root package will be ignored ... libs\hbb_common\Cargo.toml`；`rustfmt.exe is not installed for toolchain 1.81.0`。
 
+### 6.7 本机回路会话（两个 exe 在同一台机器上互连）的三条硬限制
+
+被测的是被控端，控制端也得起一个进程；同一台机器上跑两个包有三条限制，踩之前先看：
+
+1. **同一身份不能自己连自己，跨变体（soft ↔ hard）也一样**。两个包只要身份相同（`RUSTDESK_STEALTH_APP_NAME` 都是 `DeskRelay`），就共用 `%APPDATA%\DeskRelay`、同一组端口、同名命名管道 `\\.\pipe\DeskRelay\query`。控制端连过去时会摸到被控端那个同名管道，而上游 IPC 信任校验是按**可执行文件路径**认人的 ⇒ 日志刷
+   `Rejected untrusted Windows IPC server at '\\.\pipe\DeskRelay\query': Peer executable path mismatch … peer_exe='…\stealth-hard.exe', current_exe='…\stealth-soft.exe'`
+   （`src/ipc/windows.rs:100`、`src/ipc/auth.rs:676`），两边还要抢同一块桌面。⇒ **同身份同时只能有一个变体在跑**；回路会话必须用**两个身份**：
+   `build\test-green-direct.ps1 -App <被控端身份> -ClientApp <控制端身份> -ServerExe <…> -ClientExe <…>`
+   （`-ClientApp` 就是为这个加的）。本机现成的第二身份包 = 软树另烘的 `build\out\peer-relaypeer\rustdesk.exe`（身份 `RelayPeer`，配置目录 `%APPDATA%\RelayPeer`，§1.1 第三条实测用的也是它）。
+2. **Windows 会话锁屏时采集必然失败**（与变体无关）：`LogonUI` 在跑 ⇒ DXGI `DuplicateOutput1` 返回 `0x80070005`，GDI 回落的 `BitBlt` 也返回 0（`libs/scrap/src/dxgi/gdi.rs:104`）⇒
+   `WARN [libs\scrap\src\dxgi\mod.rs:223] HDR DuplicateOutput1 failed: hr=0x80070005` + `ERROR [src\server\service.rs:308] Error of monitor0 service: Failed to copy screen to Windows buffer`。
+   锁屏状态下最多只能证到「连接被接受 + 起 `--cm` + `new video service: monitor0` + `new encoder: AOM(2560x1600)`」；要看到首帧/画面，console 会话必须保持解锁（17:37 那次中继实测就是这么拿到 `Received first video frame` 的）。
+3. **包装脚本不能用 `Start-Process -Wait -RedirectStandard*`**：`-Wait` 等的是重定向管道到 EOF，继承了句柄的孙进程会把这一阶段吊住 —— 本轮真凶是 MSVC 的 `vctip.exe`（cl 的 telemetry helper，编译结束后还活几分钟），现象是「pack 阶段像卡死了 10 分钟」。走 `cmd /c "… > log 2>&1"`（§6.3 的 `Run-Step` 早就是这么写的，本轮把 hard 的 run 脚本也改成这个）。
+
+`build\test-guard.ps1` 的哨兵判定也修了一条**测试自己留脏**的假失败：种 `key = 'none'` 之前先把 `[options]` 里
+`key|custom-rendezvous-server|api-server|relay-server` 四行删掉。之前中继实测留下的真 `key = 'jNs6…'` 在插入行的**后面**，
+toml 同一张表里重复键取后者 ⇒ 解析出来不是哨兵，`clear_sentinel_options()` 正确地没动手，检查 FAIL 跟代码无关。
+修后 soft / hard 都是 **23/23**。
+
 ## 7. 注意 / 遗留
 
 1. **无头 CM ⇒ 只能密码连接**：没有「点接受」的 UI。`authorize` 已把 `approve-mode` 锁成 `password`；若手动改回 `click`/`both`，连接会卡在等待接受（这是已知限制，不是 bug）。
@@ -744,3 +763,13 @@ dir "%LOCALAPPDATA%\stealth-<变体>"                           # 首启动解�
 - **新外发/品牌残留（进 §7，本轮未改）**：STUN 仍是上游默认（`stun.cloudflare.com` / `stun.nextcloud.com` / `stun.antisip.com` ⇒ 每次启动有外发 DNS/UDP，日志里 `Failed to get public IPv6 address: Failed to resolve STUN ipv6 server address`）、IPv6 回退用的 `nip.io`（`socket_client.rs:311`）、api 地址 = rendezvous 端口 −2（`common.rs:1310/1332`，没 api 时每几秒 WARN，连接审计还会重试 3 次拖 ~100 s）、机器级 uuid。
 - **本轮唯一入库的代码改动是 `stealth\build-android.ps1` 两处**：① `deps` 步骤写死 `$env:VCPKG_MANIFEST_PRUNE='0'`（vcpkg 没有 `--no-prune` 开关）——因为**从仓库根跑 `vcpkg install --triplet <triplet>` 会进 manifest 模式并 prune 掉别的 triplet 已装的包**，本机就是这么把 `x64-windows-static` 的 22 个端口（opus / aom / ffmpeg / opencv3 / libvpx / alsa …）剪掉的，修复跑 `build\run-vcpkg-static-repair-20261212.ps1` ⇒ `EXIT-VCPKG-REPAIR=0`（无 binary cache 时全程约 20-40 min，ffmpeg 从源码约 15 min）；② gradle 补丁**不幂等**：`$t -notmatch '...'` 里 `$t` 是数组时返回「不匹配的元素」，非空数组恒真 ⇒ 同一份 `systemProp.*` 重试配置被追加了 3 遍，且 `signingConfigs.debug` 打完 apk 不还原 ⇒ 树里长期挂着脏改动（`git status` 有 `flutter/android/app/build.gradle`、`flutter/android/gradle.properties`）。改成按 `-Raw` 判定 + 出 apk 后 `git -C $Tree checkout --` 还原这两个文件（本机已还原干净）。
 - **仍未做**：`stealth-hard` 分支没同步本轮改动、hard 变体没重编（下一优先项）；CI 本月额度用尽 ⇒ `targets=all` 没在新 sha 上复绿（`build-android.ps1` 这两处修法对 CI 也有意义）；android 仍是「编出来 + 包内静态核验」，没有真机。
+
+
+2026-12-12 晚更新 4（`stealth-hard` 整条分支重同步 + 硬版第一次真编译，soft `94aa237` ⇒ hard `8ffa930`；证据 `E:\work\rustdesk-hard\build\logs\hard-20261212.log`、`hard-tests2-20261212.log`、`hard-assets-audit.log`）：
+
+- **两条分支从此同源**。`stealth-hard` 以前 = 旧软版 squash（`b897f08`）+ 一条删除 commit（`afb4076`），所以 12-10 之后软版加的东西（编译期身份与端口基座、`libs/hbb_common` vendored、语言包只留 `en/cn/tw`、android 包名 `com.hostapp.core`、看门狗三处修复、PE 版本资源去品牌、单文件打包腿）在硬版上**一个都没有** —— 它连 `libs/hbb_common` 都还是子模块，等于身份 / 端口改动根本进不去。本轮把硬版重建成「软版 tip `94aa237` + 重放 `afb4076` 那一个 delta」⇒ 新 head `8ffa930`：与软版 tip 的差恰好是那条 delta 的 **108 个路径（M 65 / D 40 / A 3）**，`stealth/README.md`、`.github/workflows/stealth-build.yml`、`src/stealth.rs`、`libs/hbb_common` 四处在两条分支上字节一致。旧 hard head 存本地分支 `hard-pre-resync`（`a9920cd`）。做法与两个坑（`cherry-pick -3` 因 gitlink 报 `invalid path 'libs/hbb_common~3f009d1 (docs…)'`；`build.rs` 那个唯一 3-way 冲突的消解口径）写在 `stealth/README-HARD.md` §9。
+- **硬版在本机第一次真编译 / 打包 / 行为测试**（此前只有静态自查）：`cargo build --locked --features flutter,stealth --lib` **4 m 26 s 成功**，只有 warning ⇒ `Cargo.lock` 与删掉的 18 个 crate 对得上（`--locked` 没报漂移）；bundle `build\out\stealth-hard-release-windows-x86_64` 68.6 MB（`librustdesk.dll` 32 012 288 B）；单文件 `build\out\stealth-hard-portable-windows-x86_64.exe` **22 557 696 B**、sha256 `2A497BFA482FAC7A1ACCE4F4D2507C45F37A451C88A313C7D48518C291DD2FC9`（比 12-10 的硬版包小 674 816 B）；`build\test-guard.ps1` **23/23**；两个 exe 的 `VersionInfo` = `DeskRelay` / `com.deskrelay` / `DeskRelay.exe` / 版权空；与第二身份 `RelayPeer` 控制端的 direct 回环 `EXIT-DIRECT=0`（被控端 `Direct server listening :::22118` → `Got new connection` → 起 `--cm` → `new video service: monitor0` → `new encoder: AOM(2560x1600)`；当时会话锁屏 ⇒ 没有首帧，见 §6.7 第 2 条）。
+- **硬版资源审计**（`E:\work\rustdesk-hard\build\hard-assets-audit.ps1`）：软版 build-time strip 清单里的每个路径在硬版树里已是空白占位（766 B ico / 133 B png / 68 B png），`res/mac-tray-*.png`、`res/logo.svg`、`res/design.svg`、`res/rustdesk-banner.svg` 已物理删除；唯一 >4096 B 的是 iOS 营销图标 `Icon-App-1024x1024@1x.png`（6022 B），那是 §3 里**有意**填的不透明黑（App Store 不接受带 alpha 的 app 图标）⇒ 假阳性。
+- **`stealth/build-hard-windows.ps1` 与软版对齐**：参数改成 `-App/-Org/-PortBase/-Docs` 并走 `stealth/identity-env.ps1`（原来是手写 `-ProductName` + regex 改 `Runner.rc`），版本资源与软版 / CI 同一个入口 `stealth/strip-assets.ps1 -NeutralizeVersionInfo` ⇒ 两个变体共用一份身份 env，`Runner.rc` 只有一个写入者。
+- **本机已回到出厂形态**（`build\logs\restore-shipped-20261212.log`）：`stealth-hard` / `stealth-soft` / `rustdesk` 进程全停；配置回到 `custom-rendezvous-server='relay.example.com'` + `stealth-pin-server='Y'` + `stealth-guard='Y'`，中继实测残留的真 `key` 已从 `[options]` 删掉；跑的是交付用的 soft 单文件：两个看门狗 + 恰好一个 `--server`，日志只重试不解析的烘入主机 ⇒ 无外发。
+- **仍未做**：CI 本月额度用尽 ⇒ `targets=all` 在两条分支的新 head 上都没复绿（hard 腿那条 `cargo check --locked --bins --features stealth` smoke 也没跑过）；hard 的 android / macos / linux 腿没重编；android 仍只有「编出来 + 包内静态核验」；四枚交付 patch 已按新 head 重生成（口径见 §6.2，清单在 `E:\work\sha256sums.txt`）。

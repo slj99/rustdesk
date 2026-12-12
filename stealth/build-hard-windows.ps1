@@ -10,10 +10,13 @@ flutter SDK on PATH.  Run from the repo root:
   powershell -ExecutionPolicy Bypass -File stealth\build-hard-windows.ps1
   powershell -ExecutionPolicy Bypass -File stealth\build-hard-windows.ps1 -Features "flutter,hwcodec,vram"
   powershell -ExecutionPolicy Bypass -File stealth\build-hard-windows.ps1 -Server rs.example.com -Key "PUBKEY==" -Api https://api.example.com -Relay 1.2.3.4:21117
-  powershell -ExecutionPolicy Bypass -File stealth\build-hard-windows.ps1 -ProductName RemoteControl -SkipFlutter
+  powershell -ExecutionPolicy Bypass -File stealth\build-hard-windows.ps1 -App DeskRelay -Org com.deskrelay -PortBase 22116 -SkipFlutter
 
 -Server/-Key/-Api/-Relay are baked into the binary (option_env! in src/stealth.rs)
-and re-written into the config of every process on every start (see README.md §1.1).
+and re-written into the config of every process on every start (see README.md SS1.1).
+-App/-Org/-PortBase/-Docs decide the build identity (config dir, service name, window
+title, uni-link scheme, the four ports, the PE version resource): one environment for
+both variants, see stealth/identity-env.ps1. An empty value keeps upstream's name.
 
 NOTE: this branch deletes dependencies, and its Cargo.lock was refreshed to match
 (one commit, 18 crates plus their transitive deps dropped), so the build below uses
@@ -25,11 +28,20 @@ Output: flutter\build\windows\x64\runner\Release\
 param(
     [string]$Features = 'flutter,hwcodec',
     [switch]$NoStealth,
-    [string]$ProductName = '',
+    # identity of this build ("" = keep upstream's name and ports). Same single source of
+    # truth as the soft branch: stealth/identity-env.ps1 -> RUSTDESK_STEALTH_* env vars, read
+    # by libs/hbb_common/build.rs, build.rs and libs/portable/build.rs, and by
+    # flutter/android/app/build.gradle for the apk package/label.
+    [string]$App = 'DeskRelay',
+    [string]$Org = 'com.deskrelay',
+    [string]$PortBase = '22116',
+    # documentation host the translated help links point at; '' = none at all
+    [string]$Docs = '',
     [string]$Server = '',
     [string]$Key = '',
     [string]$Api = '',
     [string]$Relay = '',
+    [switch]$KeepBranding,
     [switch]$SkipFlutter
 )
 
@@ -37,26 +49,19 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-# Optional: re-brand the exe version resource that the flutter runner compiles in
-# (flutter\windows\runner\Runner.rc already ships neutralised on this branch, this
-# is only to pick a different neutral name).  Leaves the tree dirty on purpose.
-if ($ProductName) {
-    $rc = Join-Path $root 'flutter\windows\runner\Runner.rc'
-    $text = [IO.File]::ReadAllText($rc, [Text.Encoding]::UTF8)
-    $map = @{
-        CompanyName     = ''
-        FileDescription = $ProductName
-        InternalName    = $ProductName
-        LegalCopyright  = ''
-        OriginalFilename = "$ProductName.exe"
-        ProductName     = $ProductName
-    }
-    foreach ($k in $map.Keys) {
-        $v = $map[$k]
-        $text = [regex]::Replace($text, "(VALUE `"$k`",\s*)`"[^`"]*`"", "`$1`"$v`"")
-    }
-    [IO.File]::WriteAllText($rc, $text, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host "version info: ProductName=$ProductName (Runner.rc rewritten in place)"
+. (Join-Path $PSScriptRoot 'identity-env.ps1')
+Set-StealthIdentity -App $App -Org $Org -PortBase $PortBase -Docs $Docs `
+    -Server $Server -Key $Key -Api $Api -Relay $Relay
+
+if (-not $KeepBranding) {
+    # On this branch the brand IMAGES are already blank in the tree (stealth/hard-assets.ps1),
+    # but the exe's version resource still has to follow the build identity: Runner.rc ships
+    # neutralised strings, and this rewrites them from $App/$Org (same script and same code
+    # path the soft branch and the CI legs use). It leaves flutter/windows/runner/Runner.rc
+    # dirty on purpose; put it back with `stealth\windows-brand.ps1 -Mode restore` (that is
+    # what the local build loop does at the end of every run).
+    & (Join-Path $root 'stealth\strip-assets.ps1') -NeutralizeVersionInfo `
+        -ProductName $(if ($App) { $App } else { 'Remote' }) -Org $Org
 }
 
 # read by option_env!() in src/stealth.rs

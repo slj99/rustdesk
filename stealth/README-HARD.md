@@ -26,17 +26,20 @@
 ```powershell
 # Windows（rust+MSVC、VCPKG_ROOT、flutter SDK）
 powershell -ExecutionPolicy Bypass -File stealth\build-hard-windows.ps1 `
+  -App DeskRelay -Org com.deskrelay -PortBase 22116 -Docs none `
   -Server rs.example.com -Key '<pubkey>' -Api https://api.example.com -Relay 1.2.3.4:21117
 # 只要 rust 库（跳过 flutter runner，做静态自查用）：加 -SkipFlutter
 # 关掉隐密（先验证被控端功能）：加 -NoStealth
+# 身份参数（-App/-Org/-PortBase/-Docs）与软版同一个入口 stealth\identity-env.ps1，见 §9.4
 ```
 
 ```bash
 # Linux
-git submodule update --init --depth 1        # libs/hbb_common 是子模块
 cargo build --release --lib --features flutter,hwcodec,stealth
 cd flutter && flutter build linux --release
 # Android / iOS：跟软版一样（flutter build apk / 见 docs/build）
+# 注意：这条分支上 libs/hbb_common 是**树内目录**（不再是子模块，2026-12-12 起与软版一致），
+# 不需要也不要 `git submodule update`；见 §9。
 ```
 
 三个必须知道的编译期差异：
@@ -129,7 +132,8 @@ cd flutter && flutter build linux --release
 - `flutter/windows/runner/Runner.rc:92-98` 版本信息烘成中性：
   `CompanyName=""`、`FileDescription="Remote"`、`InternalName="remote"`、`LegalCopyright=""`、
   `OriginalFilename="remote.exe"`、`ProductName="Remote"`
-  （`build-hard-windows.ps1 -ProductName X` 可换名；软版对应 `strip-assets.ps1 -NeutralizeVersionInfo`）
+  （本轮起真身份由 `stealth/windows-brand.ps1` 按 `RUSTDESK_STEALTH_APP_NAME`/`_ORG` 改写 `Runner.rc`，
+  与软版 / CI 同一个入口 `strip-assets.ps1 -NeutralizeVersionInfo`，见 §9.4）
 - `git rm` 纯品牌美术（代码和 md 都不引用）：`res/logo.svg`、`res/design.svg`、
   `res/rustdesk-banner.svg`、`res/mac-tray-{dark,light}-x2.png`（后者原本只被删掉的 `src/tray.rs` 读）
   留了 `res/logo-header.svg`、`res/rustdesk-server-pro-ar.svg`：`docs/README*.md` 还嵌着，且不进二进制
@@ -148,6 +152,8 @@ cd flutter && flutter build linux --release
 | `async-process`、`hex`、`wol-rs`、`qrcode-generator`、`x11-clipboard/x11rb/percent-encoding/once_cell`（`unix-file-copy-paste` feature） | 跟本次删除无关的既有依赖（有的走 hbb_common 子模块/feature），不顺手删 |
 
 ## 5. 自查（本机没有编译环境的情况下做了什么）
+
+> 口径已过时：2026-12-12 起本机有完整工具链，硬版已真编译/打包/测试过，见 §9.2。本节留作「没有工具链时怎么自查」的方法记录。
 
 本机缺 vcpkg/cmake/nasm/perl/flutter SDK/Android SDK ⇒ `cargo build`/`flutter build` 跑不了。替代：
 
@@ -196,3 +202,106 @@ cd flutter && flutter build linux --release
 | `src/stealth.rs` | `ipc::{get_options,set_options,set_permanent_password,get_id}` 各自建 tokio runtime，在已有 runtime 的线程上调直接 panic（`allow_ui()` ← `run_after_run_cmds()` ← `install_service()` 这条链真实存在） | 全部经 `stealth::ipc()` 走工作线程，失败降级为日志；`ipc_id()` 回落 `Config::get_id()` |
 | `src/stealth.rs::run_headless_cm()` | macOS/非 flutter linux 上 `quit_cm()` 不会结束进程（`NSApp` 为 nil / `gtk_main_quit` 空转）⇒ 遗留不再服务 `_cm` 的僵尸 `--cm`，服务端反复再 spawn | `join()` 后 `std::process::exit(0)` |
 | `flutter/ios/.../AppIcon.appiconset/` | 硬版树里 iOS 图标仍是 RustDesk（其余平台都已空白）⇒ 品牌漏网 | 见 §3：按 slot 尺寸生成透明 png（1024 填不透明白），`hard-assets.ps1` 幂等脚本已覆盖 |
+
+## 9. 第四轮：整条分支重同步到软版 tip + 本机第一次真编译（2026-12-12）
+
+以前这条分支是「旧软版 squash `b897f08` + 一条删除 commit `afb4076`」，所以 12-10 之后软版加的东西
+（编译期身份 `RUSTDESK_STEALTH_APP_NAME/_ORG/_PORT_BASE/_DOCS/_SERVER/_KEY/_API/_RELAY/_UPDATE_HOST/_VER_TYPE`
+＋ android `_APP_ID/_APP_LABEL/_NATIVE_LIB`、`libs/hbb_common` vendored、语言包只留 `cn/tw/en`、android 包名
+`com.hostapp.core`、看门狗修复（自己扫进程表 / 每拍重读开关 / `listener-start.lock`）、PE 版本资源去品牌、
+单文件打包腿）在硬版上**全部没有** —— 连 §0 里那句「`libs/hbb_common` 是子模块」都还是当时的口径。
+本轮把硬版重建成「软版 tip + 同一条删除 delta」，两条分支从此同源。
+
+### 9.1 做法（在硬版 worktree `E:\work\rustdesk-hard` 里）
+
+```powershell
+git branch hard-pre-resync a9920cd                 # 旧 head 存档
+git submodule deinit -f libs/hbb_common            # 硬版从此也 vendored：删掉子模块
+Remove-Item -Recurse -Force libs\hbb_common\.git   # 软版里 libs\hbb_common 是普通目录（33 个文件）
+git checkout -f -B stealth-hard-resync 94aa237     # 落到软版 tip
+git diff --binary -M --output=E:\work\hard-delta.patch afb4076^ afb4076 -- . ':(exclude)libs/hbb_common'
+git apply --3way E:\work\hard-delta.patch          # 108 个路径，只有 build.rs 冲突
+git add -A; git commit -F E:\work\hard-msg.txt     # ⇒ 8ffa930（沿用 afb4076 正文 + 一段 resync 说明）
+```
+
+四个坑：
+
+1. **`cherry-pick -3 afb4076` 在 Windows 上直接失败**：旧 delta 里有 gitlink `libs/hbb_common`，
+   报错是 `error: invalid path 'libs/hbb_common~3f009d1 (docs(agents): trim the runner e2e rules, add PR screenshots via secret gist)'`
+   —— 那条 commit 标题里有 `/` 和 `(`，git 把它们当路径分隔。把 `libs/hbb_common` 从 delta 里排除就没了。
+2. **`git diff … > file` 在 PowerShell 下写的是 UTF-16LE** ⇒ patch 全废（第一版 3.9 MB 全是噪声）。必须 `--output=`。
+3. **切分支前必须先 `git submodule deinit`**，否则 `libs\hbb_common` 里那个嵌套 repo 会留在树里，
+   切完看着像 vendored 其实带着 `.git`（cargo 与 git 会打架）。切完确认 `libs\hbb_common\.git` 不存在。
+4. **硬版不留子模块是有意的**：一个连 18 个 crate 都要铲掉的变体，不该再依赖「第二个仓库能不能 fetch 到」才能编译。
+
+唯一的 3-way 冲突在 `build.rs`：软版这段时间把 `build_manifest()` / `build_windows()` / `build_mac()` 改成按
+**target**（`CARGO_CFG_TARGET_OS`）分发（交叉编译时把宿主 cfg 当目标 cfg 是必修项），硬版这边是把
+`build_manifest()`（winres 版本资源）整个删掉。取软版的 target 分发 + 删掉 `build_manifest()` 的调用与函数本体，
+原地留注释指向这个变体真正带版本资源的两处：`flutter/windows/runner/Runner.rc`（烘成中性，
+`stealth/windows-brand.ps1 -Mode restore` 还原）和 `libs/portable/build.rs`（单文件打包器自己 `set()`）。
+其余 107 个路径（40 删 / 65 改 / 3 新增）干净应用。
+
+重同步后的核对（`git diff --name-status refs/heads/stealth refs/heads/stealth-hard`）：
+**恰好 108 个路径 = M 65 / D 40 / A 3**，就是那条删除 delta；
+`stealth/README.md`、`.github/workflows/stealth-build.yml`、`src/stealth.rs`、`libs/hbb_common` 两边字节一致。
+分支：`stealth-hard` = `8ffa930`，旧 head 在 `hard-pre-resync` = `a9920cd`。
+
+### 9.2 本机第一次真编译 / 打包 / 行为测试（以前只有 §5 的静态自查）
+
+`build\run-hard-20261212.ps1`（身份 env 与软版同一套：`stealth\identity-env.ps1` ⇒ `DeskRelay` / `com.deskrelay` /
+端口基座 `22116` / `DOCS=none` / 烘 `relay.example.com` + 哨兵 key）：
+
+| 阶段 | 结果 |
+|---|---|
+| `cargo build --locked --features flutter,stealth --lib` | **成功**，4 m 26 s，只有 warning ⇒ `Cargo.lock` 与删掉的 18 个 crate 一致（`--locked` 没报 lock 漂移）⇒ §5 那句「第一次真编译报错的话优先看这几处」这次没用上 |
+| `dylib_virtual_display` + `flutter build windows --release` + stage | `build\out\stealth-hard-release-windows-x86_64` 68.6 MB，`librustdesk.dll` 32 012 288 B、`rustdesk.exe` 376 320 B |
+| 单文件 `build\out\stealth-hard-portable-windows-x86_64.exe` | **22 557 696 B**，sha256 `2A497BFA482FAC7A1ACCE4F4D2507C45F37A451C88A313C7D48518C291DD2FC9`（12-10 的旧硬版单文件 23 232 512 B ⇒ 少 674 816 B） |
+| 包内资源 | `data\flutter_assets\assets\icon.svg` 85 B、`scam.png` 133 B（都是空白占位） |
+| `build\test-guard.ps1`（23 项行为：授权、双看门狗、只有一个 listener、杀 listener 被拉回、杀看门狗补 slot、`guard on/off`、哨兵自愈） | **23/23**（第一轮 22/23，原因见 §9.3 坑 1） |
+| `build\test-green-direct.ps1`（hard 当被控端 + 第二身份 `RelayPeer` 当控制端） | `EXIT-DIRECT=0`：`Direct server listening :::22118` → `Got new connection` → 起 `--cm` → `new video service: monitor0` → `new encoder: AOM(2560x1600)`；当时会话锁屏，没有首帧（§9.3 坑 2） |
+| 两个 exe 的 PE 版本资源 | `ProductName=DeskRelay`、`FileDescription=DeskRelay`、`CompanyName=com.deskrelay`、`OriginalFilename=DeskRelay.exe`、`LegalCopyright` 空 |
+
+日志：`build\logs\hard-20261212.log`（编译 + 打包 + 版本资源）、`build\logs\hard-tests2-20261212.log`（行为测试 + 恢复出厂态）。
+
+### 9.3 这一轮撞到的四个坑
+
+1. **`test-guard.ps1` 的哨兵检查假失败（22/23）**：配置 `[options]` 里残留着上次中继实测的真 `key = 'jNs6…'`，
+   测试在 `[options]` 开头插 `key = 'none'`，而 toml 同一张表里重复键取**后者** ⇒ 解析出来不是哨兵 ⇒
+   `clear_sentinel_options()` 正确地没动手 ⇒ FAIL 是测试自己留的脏状态。已修：种哨兵前先把
+   `key|custom-rendezvous-server|api-server|relay-server` 四行删掉（soft / hard 两份同步改），修后两边都 23/23。
+2. **同机同身份不能自己连自己（跨变体也一样）**：soft 与 hard 用同一身份 ⇒ 同一 `%APPDATA%\DeskRelay`、
+   同一组端口、同名管道 `\\.\pipe\DeskRelay\query`。控制端会摸到被控端的同名管道，上游 IPC 信任校验按
+   **exe 路径** 认人 ⇒ 刷 `Rejected untrusted Windows IPC server … Peer executable path mismatch`
+   （`peer_exe=…\stealth-hard.exe`、`current_exe=…\stealth-soft.exe`），两进程还抢同一块桌面
+   （`Failed to copy screen to Windows buffer`）。⇒ `test-green-direct.ps1` 加 `-ClientApp`，
+   回路必须两个身份（控制端用软树另烘的 `build\out\peer-relaypeer\rustdesk.exe`，身份 `RelayPeer`）。
+   另一条 `HDR DuplicateOutput1 failed: hr=0x80070005` + `Failed to copy screen to Windows buffer` 是
+   **会话锁屏**（`LogonUI` 在跑）时 `BitBlt` 必然失败（`libs/scrap/src/dxgi/gdi.rs:104`），与变体无关：
+   软版在解锁状态下同一台机器拿到过首帧（`stealth/README.md` §1.1）。
+3. **`Start-Process -Wait -RedirectStandard*` 会被继承句柄的孙进程吊死**：本轮真凶是 MSVC 的 `vctip.exe`
+   （cl 的 telemetry helper，编译结束后还活好几分钟），现象是 pack 阶段像卡死十分钟 ⇒ 外层包装改 `cmd /c "… > log 2>&1"`。
+4. **资源审计脚本自己差点漏报**：`Get-ChildItem <dir> -Include …` 不带通配符也不带 `-Recurse` 时 `-Include` 不生效
+   ⇒ 五个密度的 mipmap 一个都没枚举到，脚本差点直接说「全部干净」。改成 `<dir>\*`。
+   审计结论：软版 strip 清单里每个路径在硬版树里已是空白占位（766 B ico / 133 B png / 68 B png），
+   `res/mac-tray-*.png`、`res/logo.svg`、`res/design.svg`、`res/rustdesk-banner.svg` 已物理删除；
+   唯一 >4096 B 的是 iOS 营销图标 `Icon-App-1024x1024@1x.png`（6022 B），那是 §3 里有意填的不透明黑 ⇒ 假阳性。
+
+### 9.4 与软版对齐的一处脚本
+
+`stealth/build-hard-windows.ps1`：参数改成 `-App/-Org/-PortBase/-Docs` 并 `. stealth\identity-env.ps1`
+（原来是手写 `-ProductName` + 一段 regex 直接改 `Runner.rc`），版本资源走与软版 / CI 同一个入口
+`stealth\strip-assets.ps1 -NeutralizeVersionInfo -ProductName <App> -Org <Org>`。
+于是 §0 的编译口径变成：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File stealth\build-hard-windows.ps1 `
+  -App DeskRelay -Org com.deskrelay -PortBase 22116 -Docs none `
+  -Server relay.example.com -Key '<pubkey>' -Api https://api.example.com -Relay 1.2.3.4:21117
+```
+
+`-Key/-Server/-Api/-Relay` 留空 = 不烘（运行期用 `--stealth server …` 设）；`-Docs ''` = 帮助链接不留域名。
+
+### 9.5 本轮仍未做
+
+CI（本月额度用尽）⇒ `targets=all` 与新 head 上的 hard smoke 步骤（`cargo check --locked --bins --features stealth`）
+都没跑；hard 的 android / macos / linux 腿没重编；解锁状态下的完整回环会话（首帧）没在硬版上取到。
