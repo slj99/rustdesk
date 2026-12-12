@@ -54,7 +54,9 @@ powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -Server rs.ex
 
 四个变量都可不设 ⇒ `BAKED_*` 为空 ⇒ 行为与原来完全一致，改由 `--stealth server ...` 设一次。
 
-写入时机（`apply_baked_server()`，只在值不同才写，`has_baked_server()==false` 时完全不动配置）：
+「故意没有这个值」写成哨兵：Windows 环境块装不下空变量（PowerShell `$env:X=''` 等于删变量），所以 `-Key ''` 这类请求由 `stealth/identity-env.ps1` 写成 `none`。`src/stealth.rs` 的 `baked_value()` / `server_options()`（1.75 的 `const` 里不能 `match` `&str`，只能在用值的地方折叠）把 `none`/`-` 折成空串；`clear_sentinel_options()` 再把**老版本写进配置的那个词**清掉（否则 `key = 'none'` 会变成每次连接都用的垃圾公钥）。单测：`a_baked_network_value_is_never_the_no_value_sentinel`、`a_no_value_sentinel_left_in_a_config_by_an_earlier_build_is_cleared`。
+
+写入时机（`apply_baked_server()`，只在值不同才写；`has_baked_server()==false` 时仍会做一次哨兵清理）：
 
 | 进程 | 调用点 |
 |---|---|
@@ -90,7 +92,7 @@ option 键就是上游那四个：`custom-rendezvous-server` / `key` / `api-serv
 | 文件 | 改动 |
 |---|---|
 | `Cargo.toml` | 新增 feature `stealth = []`（纯附加，普通版行为一字不变） |
-| `src/stealth.rs` **新** | 上述开关、`LOCKDOWN_OPTIONS`、预定义服务器（`BAKED_*` + `SERVER_OPTIONS` + `apply_baked_server()` + `push_current_server_options()`）、`ensure_background()`、无头 CM（`NoUiCm` + `run_headless_cm()`）、`--stealth` 子命令与 `authorize()`、单测 |
+| `src/stealth.rs` **新** | 上述开关、`LOCKDOWN_OPTIONS`、预定义服务器（`BAKED_*` + `SERVER_OPTIONS` + `baked_value()`/`server_options()` 哨兵折叠 + `clear_sentinel_options()` + `apply_baked_server()` + `push_current_server_options()`）、`ensure_background()`、无头 CM（`NoUiCm` + `run_headless_cm()`）、看门狗（`run_guard()`/`ensure_guard()`/`revive_listener()`/心跳文件 + pid 判活/`listener_up()`/`should_start_listener()`/每拍重读开关）、`--stealth` 子命令与 `authorize()`、单测 |
 | `src/lib.rs` | `pub mod stealth;` |
 | `src/common.rs` | `get_builtin_option()` 对 `stealth-mode` 直接应答（Rust 与 Flutter/Kotlin 同一事实源） |
 | `src/core_main.rs` | ① 空参数 / 空 uni-link 启动：隐密 + 已授权 ⇒ `ensure_background()` 后 `return None`（**根本不建窗口**）② `--tray`：不建托盘 ③ `--cm`：起**无头连接管理** ④ 新增 `--stealth` 子命令 ⑤ 空参数时自动拉 `--tray` 的分支跳过 ⑥ 主动连出（`--connect` 等 `_is_flutter_invoke_new_connection`）默认拒绝 ⑦ uni-link（Win/mac/Linux）默认拒绝 ⑧ `--whiteboard` 不开窗 ⑨ `--silent-install` 的 Toast 不发 ⑩ **`apply_baked_server()`：每次启动写预定义中继（见 §1.1）** |
@@ -99,8 +101,10 @@ option 键就是上游那四个：`custom-rendezvous-server` / `key` / `api-serv
 | `src/server/connection.rs` | `try_start_cm_ipc()` 里不再 `run_as_user(["--tray"])` |
 | `src/platform/windows.rs` | 安装脚本不写 `%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs\Startup\<app> Tray.lnk`（`install_me` 与 `get_install_service_commands` 两处）；`run_after_run_cmds` 不拉 `--tray`、只有未授权才开新窗口 |
 | `build.rs` | sciter/`inline` 版图标可用 `RUSTDESK_ICON` 覆盖（flutter 版图标来自 runner 资源，见 §4）；`cargo:rerun-if-env-changed=RUSTDESK_STEALTH_{SERVER,KEY,API,RELAY}`（`option_env!` cargo 追不了）；导出 `BUILD_APP_NAME`/`BUILD_ORG`（见 §2.1） |
-| `libs/hbb_common/**` | **子模块已 vendor 进父仓库**（`git rm --cached libs/hbb_common` + 删 `.gitmodules`）⇒ 中继地址、公钥、端口、文档链接、APP_NAME/ORG、ver-type 都能改，不必 fork 子模块、不必第 5 枚 patch。`build.rs` 读 `RUSTDESK_STEALTH_*` 导出 `HBB_IDENTITY_*`；`src/config.rs`：`DEFAULT_APP_NAME`/`DEFAULT_ORG`、`LINK_DOCS_*`（含 `LINK_DOCS_MAC_PERMISSION`/`LINK_DOCS_WAYLAND`）、`RENDEZVOUS_SERVERS`/`RS_PUB_KEY`、四连端口 `RENDEZVOUS_PORT`+0..3（`parse_port()` 在 1.75 的 `const` 里手解数字）、`HELPER_URL` 键名去品牌；`src/lib.rs`：`VER_TYPE_*` + 更新检查 URL |
+| `libs/hbb_common/**` | **子模块已 vendor 进父仓库**（`git rm --cached libs/hbb_common` + 删 `.gitmodules`）⇒ 中继地址、公钥、端口、文档链接、APP_NAME/ORG、ver-type 都能改，不必 fork 子模块、不必第 5 枚 patch。`build.rs` 读 `RUSTDESK_STEALTH_*` 导出 `HBB_IDENTITY_*`；`src/config.rs`：`DEFAULT_APP_NAME`/`DEFAULT_ORG`、`LINK_DOCS_*`（含 `LINK_DOCS_MAC_PERMISSION`/`LINK_DOCS_WAYLAND`/`LINK_DOCS_LOGIN_SCREEN`）、`RENDEZVOUS_SERVERS`/`RS_PUB_KEY`、四连端口 `RENDEZVOUS_PORT`+0..3（`parse_port()` 在 1.75 的 `const` 里手解数字）、`HELPER_URL` 键名去品牌、`Config::get_option_from_file()`（绕过进程内 `CONFIG2` 缓存读文件，看门狗每拍用它 ⇒ `--stealth guard off` 能让**已在跑**的看门狗自己退，见 §2.2）；`src/lib.rs`：`VER_TYPE_*` + 更新检查 URL |
 | `src/common.rs` | `PORTABLE_APPNAME_RUNTIME_ENV_KEY` = `RUNTIME_APPNAME`（packer→payload 的环境变量名也不带品牌）；`is_rustdesk()` 比 `DEFAULT_APP_NAME`；新增 `api_port()`（= `RENDEZVOUS_PORT - 2`，取代硬编码 `:21114`） |
+| `libs/portable/build.rs` | 单文件 packer 自己的 PE 版本资源（`ProductName`/`FileDescription`/`InternalName`/`OriginalFilename`/`CompanyName`/`LegalCopyright`）用 `set()` 覆盖掉 `Cargo.toml` 的 `[package.metadata.winres]`（`winres::WindowsResource::new()` 先读 Cargo.toml，后 `set()` 赢；空串 = 整个条目不写）。名字来自 `RUSTDESK_STEALTH_APP_NAME`/`_ORG`，不设则退回上游。不加这条，23 MB 单文件 exe 的属性页仍写「RustDesk Remote Desktop / Purslane Tech Pte. Ltd.」 |
+| `stealth/windows-brand.ps1` **新** | 桌面 exe 的 PE 版本资源改写器（`flutter/windows/runner/Runner.rc` 六个字段），身份取自 `RUSTDESK_STEALTH_APP_NAME`/`_ORG`；`-Mode restore` 用 `git checkout` 还原。CI windows 腿（`Brand the desktop version resource`）与本机 `build/local-windows-build.ps1`（`windows-brand` / `windows-brand-restore` 两步）都调它，`stealth/strip-assets.sh` 从此**只**管品牌图，不再动 `Runner.rc`（一个文件只让一个写入者碰）；`stealth/strip-assets.ps1 -NeutralizeVersionInfo` 也改成调它 |
 | `src/lang.rs` + `src/lang/*` | 只留 `en/cn/tw`（删 51 个语言文件＝二进制里最大的品牌串来源）；表内**值**里的产品名一律换成 `%APP%`（键不动，查表仍按英文原文）；文档链接换 `%DOCS_MAC%`/`%DOCS_WAYLAND%`；`translate_locale()` 运行时替换成 `get_app_name()` / `LINK_DOCS_*`；单测改成「值里不得出现产品名」「占位符不得凭空出现」「docs 键必须用占位符」「`translate()` 会填掉 `%APP%`」 |
 | `src/rendezvous_mediator.rs` | 测试里的 relay 地址走 `relay_addr()`（用 `hbb_common::config::RELAY_PORT`），不写死 `:21117` |
 | `src/platform/windows.rs` | `get_create_service()` 追加 `sc failure … restart/5s/30s/60s` + `sc qservice`（反杀 §2.2）；`portable_service_logon_helper_paths()` 的目录/文件名、`try_remove_temp_update_files()` 的前缀都跟着 APP_NAME |
@@ -113,12 +117,12 @@ option 键就是上游那四个：`custom-rendezvous-server` / `key` / `api-serv
 
 | 变量 | 导给谁 | 决定的东西 |
 |---|---|---|
-| `RUSTDESK_STEALTH_APP_NAME` | `HBB_IDENTITY_APP_NAME` + `BUILD_APP_NAME`（root/portable build.rs） | 配置/日志目录、配置文件名、服务名 + DisplayName、防火墙规则名、ipc 管道 / unix socket、窗口标题、uni-link scheme、logon helper 目录/文件、更新临时文件前缀、单文件 packer 的解压目录名与杀进程名 |
-| `RUSTDESK_STEALTH_ORG` | `HBB_IDENTITY_ORG` | macOS `ORG`；Android 包名前缀（gradle） |
+| `RUSTDESK_STEALTH_APP_NAME` | `HBB_IDENTITY_APP_NAME` + `BUILD_APP_NAME`（root/portable build.rs） | 配置/日志目录、配置文件名、服务名 + DisplayName、防火墙规则名、ipc 管道 / unix socket、窗口标题、uni-link scheme、logon helper 目录/文件、更新临时文件前缀、单文件 packer 的解压目录名与杀进程名、**两个 exe 的 PE 版本资源**（`Runner.rc` 走 `stealth/windows-brand.ps1`，packer 走 `libs/portable/build.rs`，见 §4） |
+| `RUSTDESK_STEALTH_ORG` | `HBB_IDENTITY_ORG` | macOS `ORG`；Android 包名前缀（gradle）；PE 版本资源的 `CompanyName`（上游是 `Purslane Tech Pte. Ltd.`） |
 | `RUSTDESK_STEALTH_PORT_BASE` | `HBB_IDENTITY_PORT_BASE` | `RENDEZVOUS_PORT`=base、`RELAY`=+1、`WS_*`=+2/+3、`api_port()`=base−2。自建 hbbs/hbbr 要用同一组端口跑 |
-| `RUSTDESK_STEALTH_DOCS` | `HBB_IDENTITY_DOCS` | `LINK_DOCS_*` 四个链接；留空 = 译文里的帮助链接渲染成空串 |
+| `RUSTDESK_STEALTH_DOCS` | `HBB_IDENTITY_DOCS` | `LINK_DOCS_*` 四个链接；**空值** = 译文里的帮助链接渲染成空串。Windows 环境块装不下空变量（`$env:X=''` 等于删变量），所以「不要文档主机」要写成哨兵 `none`（`build.rs` 映射成空串）；`identity-env.ps1 -Docs ''` 与 CI 的 `inputs.stealth-docs \|\| 'none'` 就是干这个的 |
 | `RUSTDESK_STEALTH_SERVER` / `_KEY` | `HBB_IDENTITY_*` | `RENDEZVOUS_SERVERS` / `RS_PUB_KEY` ⇒ `rs-ny.rustdesk.com` 与内置公钥根本不进二进制 |
-| `RUSTDESK_STEALTH_UPDATE_HOST` / `_VER_TYPE` | `HBB_IDENTITY_*` | 更新检查 URL 与 `rustdesk-client`/`-server` 两个类型名 |
+| `RUSTDESK_STEALTH_UPDATE_HOST` / `_VER_TYPE` | `HBB_IDENTITY_*` | 更新检查 URL 与 `rustdesk-client`/`-server` 两个类型名（`_VER_TYPE` 同样认 `none` 哨兵 = 两个类型名都留空） |
 | `RUSTDESK_STEALTH_APP_ID` / `_APP_LABEL` / `_NATIVE_LIB` | gradle（`flutter/android/app/build.gradle`） | apk 包名 / 启动器标签 / `lib<名字>.so`（见 §3.1） |
 
 上游默认值全部保留为 fallback ⇒ 变量不设 = 完全等同上游构建。
@@ -134,10 +138,12 @@ option 键就是上游那四个：`custom-rendezvous-server` / `key` / `api-serv
 | 服务恢复动作 | `src/platform/windows.rs::get_create_service()` | `sc failure <app> reset= 86400 actions= restart/5000/restart/30000/restart/60000` + `sc qservice`（把「起来就退」也算快速失败 ⇒ 恢复动作继续生效）。延迟递增 ⇒ 反复杀我们的人变不成重启风暴，计数器每天清一次 ⇒ 第三档用不尽 |
 | API 装服务那条路 | `flutter/windows/runner/service_control.h::ConfigureFailureActions()` | 同一组恢复动作，`ChangeServiceConfig2W(SERVICE_CONFIG_FAILURE_ACTIONS)`；`CreateServiceW`/`OpenServiceW` 多要 `SERVICE_CHANGE_CONFIG` |
 | 桌面看门狗（双进程互守护） | `src/stealth.rs::run_guard()/ensure_guard()/revive_listener()` | `--stealth guard [on\|off\|status\|<slot>]`。`GUARD_SLOTS=2`、`GUARD_INTERVAL_SECS=20`：两个看门狗互相看守，谁没了另一个 20s 内拉回来；`revive_listener()` 先 `sc start <app>`（装了服务）再保证有 `--server` 在听（绿色版没服务，这条就是全部）。由 `--server` 与 `ensure_background()` 挂上 |
-| 看门狗怎么认对方 | 同上，`guard_lock()/guard_running()/claim_guard_slot()` | **心跳文件** `<log 目录>/guard-<slot>.lock`（内容=pid，每拍重写），不是扫进程名：单文件版 payload 跑在解压目录里，两次启动路径不同，扫 exe 路径/参数认不出彼此。锁目录在各平台都是按用户的（`%APPDATA%`、`/tmp/<app>-<uid>`、`~/Library/Logs/<app>`）⇒ 同一台机器两个用户不互抢槽位。两个心跳周期没刷新 = 死锁清理；抢不到槽位/写不了心跳 ⇒ 自己退出（绝不堆进程） |
+| 看门狗怎么认对方 | 同上，`guard_lock()/guard_running()/claim_guard_slot()/guard_pid_alive()` | **心跳文件** `<log 目录>/guard-<slot>.lock`（内容=pid，每拍重写），不是扫进程名：单文件版 payload 跑在解压目录里，两次启动路径不同，扫 exe 路径/参数认不出彼此。锁目录在各平台都是按用户的（`%APPDATA%`、`/tmp/<app>-<uid>`、`~/Library/Logs/<app>`）⇒ 同一台机器两个用户不互抢槽位。判定「活着」= 心跳没超过两个周期 **且** 文件里的 pid 还在（`guard_pid_alive()` 走 `hbb_common::sysinfo`）：只看时间戳的话，被杀掉的看门狗留下的新文件会把槽位再占 40s，两个一起被杀时没人清文件 ⇒ `--stealth guard on` 在这个窗口里会以为看门狗好好的、什么都不启动，机器就此没人守（单测 `a_dead_watchdogs_slot_is_free_even_while_its_heartbeat_is_new` 钉住这条）。文件里读不出 pid（老版本写的）只按时间窗判定。抢不到槽位/写不了心跳 ⇒ 自己退出（绝不堆进程） |
+| 看门狗怎么认「有没有人在听」 | 同上，`listener_up()`/`is_our_listener()`/`should_start_listener()`/`listener_start_stamp()` | **自己扫进程表**（`hbb_common::sysinfo`：exe 名去掉路径与 `.exe` 比对 + argv[1..] 里有 `--server`/`--service`），不用上游的 `check_process()` —— 它在 Windows 上是 `wmic.exe get commandline,processid`，而**近期 Windows 11 已经把 wmic 拆掉**（本机实测 `wmic` 不存在）⇒ 永远答「没有」⇒ 每一拍各起一个 `--server`，几个 `--server` 抢同一个 ipc 管道（日志 `Failed to start ipc server … 拒绝访问` → `ipc is occupied by another process, try kill it`）互相打死 ⇒ 机器上其实一个监听都没有，`guard status` 也一直 `server-running=false`。`--service` 也算「有人在听」（装了服务就不该再多起一个 `--server`）。两个看门狗同一拍同时检查 ⇒ 起第一个的人写 `<log 目录>/listener-start.lock` 时间戳，另一拍内不再起第二个（单测 `a_listening_process_is_recognised_from_its_command_line`、`two_watchdogs_start_at_most_one_listener_per_beat`） |
+| 看门狗怎么知道「操作者已经不想守了」 | `guard_switches_from_file()` + `hbb_common::config::Config::get_option_from_file()`（vendor 侧新增） | `Config` 的 option 是**进程内缓存**（`lazy_static CONFIG2` 只在首次访问时 load 一次），长跑的看门狗读到的永远是启动时的值 ⇒ 只按内存值判断的话 `--stealth guard off` / `--stealth off` / `--stealth reset` 都叫不走它。所以每一拍从配置文件重读三个开关（`stealth-mode` / `stealth-guard` / `stealth-authorized`），授权标记在装了服务的机器上还可能只存在服务自己的 profile 里 ⇒ 文件说没授权时再**即时**问一次服务 ipc（不用启动时的缓存，否则 `reset` 之后看门狗赖着不走）。单测 `a_watchdog_notices_a_switch_flipped_while_it_was_running`、`an_option_written_by_another_process_is_readable_from_the_file` |
 | Android 心跳 | `KeepAlive.kt` + `KeepAliveReceiver.kt` + `MainService.kt` | `AlarmManager.setExactAndAllowWhileIdle`（15 min，doze 下框架本来也只给这个频率），闹钟属于**包**不属于进程 ⇒ 进程被杀也会投递；`stealth-mode!=Y` 或 `stop-service=Y` ⇒ 撤销闹钟；`canScheduleExactAlarms()` 不给就降级 `set()` |
 
-关掉看门狗不用重编：`--stealth guard off`（写 `stealth-guard=N`，在跑的看门狗 20s 内自己退）。没 `authorize` 过的机器一个看门狗都不会起。
+关掉看门狗不用重编：`--stealth guard off`（写 `stealth-guard=N`，在跑的看门狗下一拍从文件读到就自己退，≤20s）。没 `authorize` 过的机器一个看门狗都不会起。
 
 
 机制要点：
@@ -173,12 +179,18 @@ JNI 符号不受影响：rust 侧没有 `Java_com_carriez*` 符号（上游 CI �
 
 `stealth/strip-assets.ps1`（Linux/macOS/Android 用 `stealth/strip-assets.sh`）把品牌图换成 `stealth/assets/blank.{png,ico,icns}`（由 `stealth/make-blank-assets.ps1` 生成的全透明图），原图备份到 `stealth/backup/`，`-Restore` 一键还原：
 
-- Windows：`res/icon.ico`、`res/tray-icon.ico`、`flutter/windows/runner/resources/app_icon.ico`（exe 图标实际来源）；`-NeutralizeVersionInfo -ProductName <名字>` 改写 `flutter/windows/runner/Runner.rc` 的 `ProductName/FileDescription/CompanyName/InternalName/OriginalFilename/LegalCopyright`
+- Windows：`res/icon.ico`、`res/tray-icon.ico`、`flutter/windows/runner/resources/app_icon.ico`（exe 图标实际来源）
 - Linux：`res/{icon,32x32,64x64,128x128,128x128@2x}.png`、`res/tray-icon.ico`
 - macOS：`flutter/macos/Runner/AppIcon.icns`、`res/mac-icon.png`、`res/mac-tray-{light,dark}-x2.png`
 - Android：`res/mipmap-*/ic_launcher*.png`（`-KeepLauncherIcons` 可保留启动器图标）、`ic_stat_logo.png`（通知小图，必换）
 - iOS：`AppIcon.appiconset/Icon-App-*.png`、`LaunchImage*.png`
 - 通用：`flutter/assets/scam.png`（被控端那张 scam 大图）
+
+PE 版本资源（文件属性页那六个字段）由 `stealth/windows-brand.ps1` 单独管，不再混在品牌图脚本里：
+
+- 桌面 exe：改 `flutter/windows/runner/Runner.rc` 的 `ProductName/FileDescription/InternalName/OriginalFilename/CompanyName/LegalCopyright`（上游 = `RustDesk` / `RustDesk Remote Desktop` / `rustdesk.exe` / `Purslane Tech Pte. Ltd.` / 带 Purslane 的版权行）。`LegalCopyright` 直接留空（空 `VALUE` 照样编译，也不假称版权人）。
+- 单文件 packer exe：`winres` 的字符串来自 `Cargo.toml` 的 `[package.metadata.winres]`，`Runner.rc` 管不到 ⇒ 在 `libs/portable/build.rs` 里 `set()` 覆盖（见 §2）。
+- 还原：`windows-brand.ps1 -Mode restore`（`git checkout`）。品牌图脚本的 `-Restore` 也走它，不留 `stealth/backup/Runner.rc` 这种「备份可能已是改写版」的副本。
 
 仓库级品牌图（`res/{logo,logo-header,rustdesk-banner,scalable,design}.svg`）不进二进制，发布时可直接删。
 
@@ -215,7 +227,7 @@ JNI 符号不受影响：rust 侧没有 `Java_com_carriez*` 符号（上游 CI �
 powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1                      # 默认身份 DeskRelay / com.deskrelay / 端口基座 22116
 powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -App Remote -Org com.example.remote -PortBase 22116
 powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -KeepBranding        # 上游身份（不改名、不改端口）
-#  = strip-assets（品牌图 + Runner.rc 版本资源）→ cargo build --release --lib --features flutter,hwcodec,stealth → flutter build windows
+#  = strip-assets（品牌图）+ windows-brand（两个 exe 的 PE 版本资源）→ cargo build --release --lib --features flutter,hwcodec,stealth → flutter build windows
 # 中继服务器写死在二进制里（开机即连，见 §1.1）：
 powershell -ExecutionPolicy Bypass -File stealth\build-windows.ps1 -App Remote -Server rs.example.com -Key '<pubkey>' -Api https://api.example.com -Relay 1.2.3.4:22117
 # 端口基座改了，自建 hbbs/hbbr 也要按同组端口跑：rendezvous=基座、relay=+1、ws=+2/+3；api 口 = 基座-2（22116 ⇒ 22114）
@@ -247,8 +259,9 @@ inputs：
 
 - `targets`：`all`（windows + linux + macos + android）或单平台；`ios` 只能单独选 —— iOS 当不了被控端，产物只当「编得出来、链接得过」的证明，且未签名。
 - `stealth-server` / `stealth-key` / `stealth-api` / `stealth-relay`：编译期内置中继（`RUSTDESK_STEALTH_*` → `stealth::BAKED_*`，见 §1.1）。留空 = 不内置（行为同从前）。
-- `stealth-app` / `stealth-org` / `stealth-port-base` / `stealth-docs` / `stealth-ver-type`：构建身份（§2.1）。默认 `DeskRelay` / `com.deskrelay` / `22116` / 无 docs；**全留空 = 上游身份**（名字、端口、`rs-ny.rustdesk.com` 都跟从前一样）。同一次 run 的所有腿共用这份身份（job 级 env），Android 的包名/标签、`Runner.rc` 的 ProductName 也从这个身份来。
+- `stealth-app` / `stealth-org` / `stealth-port-base` / `stealth-docs` / `stealth-ver-type`：构建身份（§2.1）。默认 `DeskRelay` / `com.deskrelay` / `22116` / 无 docs；**全留空 = 上游身份**（名字、端口、`rs-ny.rustdesk.com` 都跟从前一样）。同一次 run 的所有腿共用这份身份（job 级 env），Android 的包名/标签、两个 exe 的 PE 版本资源也从这个身份来。
 - `strip-brand`：软版构建前把品牌图换成空白（`stealth/strip-assets.sh`）；硬版资源在树内已是空白，此开关无效。
+  PE 版本资源不受这个开关管：windows 腿有一步独立的 `Brand the desktop version resource`（`stealth/windows-brand.ps1`，见 §4），`strip-brand=false` 也照样改名 —— 属性页那六个字段是最容易被扫到的一块。
 
 产物（每个 job 一个 artifact，名字里带变体）：
 
@@ -287,18 +300,43 @@ inputs：
 
 ### 6.2 补丁包（不带 git 的历史，只有两枚 patch）
 
-分支上是「功能 commit + 一路 CI 修补」的增量历史；对外交付是**两枚** patch：0001 = 软版、0002 = 硬版（叠在 0001 上），基线都是上游 rustdesk master（当前 `3f009d1`，v1.5.5）。生成方式是把每个变体的树压成一枚合成 commit 再 `format-patch`：
+分支上是「功能 commit + 一路 CI 修补」的增量历史；对外交付是**四枚**文件（基线都是上游 rustdesk master，当前 `3f009d1` = v1.5.5）：
+
+| 文件 | 是什么 | 怎么打 |
+|---|---|---|
+| `0001-stealth-….patch` | 软版（基线 → `stealth` 树），压成一枚 commit | `git am --binary -3` |
+| `0002-stealth-hard-….patch` | 硬版（叠在 0001 上，基线 → `stealth-hard` 树） | `git am --binary -3` |
+| `rustdesk-stealth.patch` | 软版相对基线的整体 diff | 给人看 / `git apply --binary`（见下面的坑） |
+| `rustdesk-stealth-hard.patch` | 硬版相对基线的整体 diff | 同上 |
+
+生成方式是把每个变体的树压成一枚合成 commit 再 `format-patch`：
 
 ```bash
 base=3f009d166548db8110cd890c8582ee4dc919b9b4
 soft=$(git commit-tree "$(git rev-parse refs/heads/stealth^{tree})" -p $base -m "stealth: ...")
 hard=$(git commit-tree "$(git rev-parse refs/heads/stealth-hard^{tree})" -p $soft -m "stealth-hard: ...")
-git format-patch --binary -o ../patches "$base..$hard"
+git format-patch --binary -o ../patches -1 $soft     # 0001
+git format-patch --binary -o ../patches -1 $hard     # 0002（改名成 0002-…）
 git diff --binary --output=../patches/rustdesk-stealth.patch      $base refs/heads/stealth
 git diff --binary --output=../patches/rustdesk-stealth-hard.patch $base refs/heads/stealth-hard
 ```
 
-复验（必须在干净基线上做，不能在分支工作树里）：`git worktree add --detach <tmp> $base`，进去 `git apply --binary --check` 再 `--apply` 两枚 patch，然后 `git add -A && git write-tree` 应当等于 `git rev-parse refs/heads/stealth-hard^{tree}`（= 打完全套等于硬版分支，一字不差）。2026-12-11 复验过（分支已含本机 android/macOS 两个构建脚本 + §6.5/§6.6 文档）：四步 `git apply` 全 exit 0、`write-tree` 与 `stealth-hard^{tree}` 一致 `True`（123 个改动条目）。四枚 patch 随分支头重生成，放在 `E:\work\`（不入 git），逐文件大小 + sha256 见同目录 `sha256sums.txt`；生成与复验两段脚本在 `C:\Users\hiim\AppData\Local\Temp\opencode\{patch-gen.ps1,patch-verify.ps1}`。
+> PowerShell 下别用 `>` 重定向 patch：它写 **UTF-16LE**，patch 直接废掉。用 `--output=` / `-o`。`refs/heads/stealth^{tree}` 要引号包住，否则 `^{tree}` 会被 PS 展开成别的东西（表现为 `error: unknown switch 'e'`）。
+
+复验（必须在干净基线上做，不能在分支工作树里）：
+
+1. **`git apply` 复现不了软版这条腿** —— 软版分支把 `libs/hbb_common` 从 submodule 变成了 vendored 目录，patch 里就是「删 gitlink + 加 33 个文件」。基线 worktree 里 `git apply` 后 `git ls-files -s libs/hbb_common` 里那条 `160000` gitlink 仍在（`git apply` 只改工作树，gitlink 的删除又不在它落盘的文件里，`git add -A` 便跳过这个目录）⇒ `git write-tree` 差 34 个条目。反过来先 `git rm --cached libs/hbb_common` 再 `git apply`，patch 里那条 gitlink 删除会报 `error: libs/hbb_common: No such file or directory`。2026-12-12 两条路都试过，都不等。
+2. **用 `git am --binary -3`**（`git am` 走 commit，index 状态正确）：`git worktree add --detach <tmp> $base`（**不要** `--recurse-submodules`，基线的 `libs/hbb_common` 目录保持空），依次
+   ```bash
+   git am --binary -3 < 0001-….patch   # tree 应等于 $(git rev-parse refs/heads/stealth^{tree})
+   git am --binary -3 < 0002-….patch   # tree 应等于 $(git rev-parse refs/heads/stealth-hard^{tree})
+   git write-tree
+   ```
+   `--binary` 在 `git am` 上是 no-op（git 会警告 "will be removed"），留着只为与 `format-patch --binary` 口径一致。
+   2026-12-12 实测：`0001`（166 个条目）⇒ `write-tree` 与 soft 分支树一致；再打 `0002`（245 个条目）⇒ 与 hard 分支树一致，两个都是 `True`，一字不差。
+3. **硬版那条腿带上 submodule**：`0002` 里含「`.gitmodules` 加回 + `libs/hbb_common` 退回 gitlink `4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae`」，即**硬版的 `hbb_common` 仍是上游 submodule** —— 本轮 `hbb_common` 的改动（中继/公钥/端口/docs/`ver-type`、`get_option_from_file()`）只进了软版。硬版要吃到同一批改动，得单独一轮把 vendored 目录同步进 `stealth-hard`（届时 0002 里不再出现 gitlink 倒退）。
+
+四枚 patch 随分支头重生成，放在 `E:\work\`（不入 git），逐文件大小 + sha256 见同目录 `sha256sums.txt`。
 
 ### 6.3 本机 Windows 编译（校验 + debug 用）
 
@@ -430,6 +468,8 @@ stealth-hard-portable-windows-x86_64.exe --stealth status   → 同上，被控�
 
 `stealth\build-android.ps1`（已入库）与 CI 的 android 腿同序：vcpkg C 库 → `cargo ndk` 编 rust 核心 → 拷 `jniLibs` → gradle 补丁 → `flutter build apk` → 改名 + sha256。本机口径（2026-12-11 定）：**只 arm64-v8a** + **soft** + **debug 签名**（不用 keystore，可直接 sideload）。
 
+**本机 android 的两个「故意脏」文件**（不入库，`stealth-hard`/`stealth` 分支上都没有）：`flutter/android/gradle.properties`（`-Xmx1024M` → `-Xmx3g` + gradle 仓库重试/超时）和 `flutter/android/app/build.gradle`（release 的 `signingConfig signingConfigs.release` → `.debug`）。它们是本机跑 gradle 的临时补丁；CI 的 android 腿自己打补丁（`flutter/build.yml` 那套），不靠这两处。看到 `git status` 里有它们别顺手 commit。
+
 ```powershell
 stealth\build-android.ps1 -Abi arm64-v8a -Only all          # deps → lib → apk 全程
 stealth\build-android.ps1 -Abi arm64-v8a -Only deps         # 只装 vcpkg C 库（含 openssl/libsodium + x64 COFF 件）
@@ -510,12 +550,22 @@ stealth\build-macos-cross.ps1 -Tree E:\work\rustdesk-hard -Arch arm64 -Only buil
 9. **Linux / macOS 上 `--stealth` 要用 `sudo`（已安装机器）**：`--stealth status|authorize|server|pin` 已加进上游的「root CLI 走用户主 ipc」名单（`src/core_main.rs:962 is_user_main_ipc_scope_cli_command()`），所以 `sudo rustdesk --stealth authorize` 读到/写的是当前登录用户的 `<app>` 主 ipc（`/tmp/<app>-<uid>/ipc`），不是 root 自己的 `/tmp/<app>-0/ipc`。不加 `sudo` 时它读写的是当前用户自己的配置，已安装机器上服务侧看不到 ⇒ `--stealth status` 会显示未授权。Windows 不需要 `sudo`，管理员 PowerShell 即可。
 10. 隐密代码里所有 ipc 调用（读授权标记、推 option、设固定密码、取 id）都走 `src/stealth.rs::ipc()`：在独立工作线程上跑（那些 `ipc::*` 包装各自 `#[tokio::main(flavor="current_thread")]`，在已有 runtime 的线程上直接调会 panic），并且把 Linux/macOS 的 `UserMainIpcScope`（thread-local，`src/ipc.rs:119-157`）带到工作线程上，失败只记日志不炸进程。
 11. **移动端 / darwin 的品牌与形态**（2026-12-11 状态）：Android 的包名 / 启动器标签 / deep-link scheme / 原生库文件名已跟着身份走（§3.1），apk 仍需真机安装复核；iOS 只出品牌产物（不出 `.ipa`）；macOS 的 `.app`/`.dmg` 只能在 mac runner 上出，本机只到链接校验（§6.6）。
-12. **还剩的品牌串（下轮清，本轮没动，都在二进制里但不在关键路径上）**：
+12. **还剩的品牌串（下轮清，本轮没动的都在二进制里但不在关键路径上）**：
     - 文件传输虚拟路径 `/@rustdesk/`、`/@rustdesk/tree/...`（`DocumentStorage.kt:12`、`flutter/lib/utils/android_documents.dart`、`flutter/lib/models/file_model.dart`）——**协议串**，kotlin + dart 两端要一起改，老客户端连新被控端会不认 ⇒ 单独一轮做。
     - 临时/导入文件前缀：`.rustdesk-import-*`（`MainActivity.kt`）、`.rustdesk-<uuid>`（`DocumentTree.kt:190`）、`rustdesk-screenshot-*`（`src/client/screenshot.rs`）、`.rustdeskupdate-*` / `/tmp/.rustdeskmount-*`（`src/platform/macos/*`）、`rustdesk-install-*` / `rustdesk_installer_acl_*`（`src/platform/windows/installer_handoff/directory.rs`）、`RustDesk DRM display wake`（`src/ipc/drm.rs`）。本机被控端不走的代码，改了不痛不痒，但 `strings` 扫得到。
     - darwin/Linux 的身份硬编码：`src/platform/macos.rs` 的 `com.carriez.{app}_service/_server` plist/label、`src/server/dbus.rs` 的 `org.rustdesk.rustdesk`、`src/manual_update.rs::PUBLIC_MACOS_BUNDLE_ID`、`flutter/macos` + `flutter/ios` 的 `Info.plist`（`com.carriez.rustdesk`）。
     - dart 侧品牌串（`flutter/lib` 约 140 处）、channel 名 `org.rustdesk.rustdesk/host`（dart+kotlin/cpp/swift 5 处要同步）、FFI 符号 `get_rustdesk_app_name`（要重生成 bridge）。
+      dart 串在 `flutter assets`（`app.so`）里 ⇒ Rust dll 的命中数降不到 dart 那边；纯被控端不显示 UI，所以只是「扫得到」，但它是 dll 之外最大的一块，下一轮和 `/@rustdesk/` 一起处理。
+    - `https://admin.rustdesk.com`（`src/common.rs:1337`，web console URL 的兜底值）与 `is_public()` 里的 `rustdesk.com` 后缀判断（`src/common.rs:1350`）：前者只在没配自建中继时才会被读到，后者是「是否上游公共网络」的判定；两者都在 dll 里。跟着「只连自建中继」这条一起改（后缀改成从 baked 主机取域）比较稳妥，本轮没动。
+      本轮清掉的：`src/client.rs` 里两处硬编码文档 URL（`SCRAP_X11_REF_URL`、`LOGIN_ERROR_MAP` 的 `link`）⇒ 走 `hbb_common::config::LINK_DOCS_X11_REQUIRED` / 新增的 `LINK_DOCS_LOGIN_SCREEN`，`RUSTDESK_STEALTH_DOCS=none` 时它们变成空串。
     - `--remap-path-prefix`（把编译路径从二进制里去掉）与 `res/blank.ico` + `RUSTDESK_ICON` 的接线。
+    - **exe / dll 的文件名本身**：`librustdesk.dll`（`flutter/windows/runner/main.cpp:30` 的 `LoadLibraryA("librustdesk.dll")`、`libs/portable/src/bin_reader.rs:328` 的 `./librustdesk.dll`）与桌面 exe `rustdesk.exe`（`flutter/windows/CMakeLists.txt` 的 `BINARY_NAME`，安装版的服务也用它）。改名要 cargo 的 cdylib 产物名 + runner 加载名 + packer 条目名 + CI/部署脚本一起动，单独一轮。
+    - **运行期文案**（UTF-16 扫得到，只有出错才露出来）：`flutter/windows/runner/service_control.h:208` 的 `L"RustDesk service control failed with Windows error %lu"`、`src/platform/windows.rs:4083` 同文案、`flutter/windows/runner/main.cpp:214` 的 `"rustdesk: Flutter window did not render its first frame"`。
+    - **dll 内 `rustdesk` 计数**（2026-12-12 实测，`build/strings-scan.ps1`）：`librustdesk.dll`（34 MB）里 `rustdesk` 381 处，全是 crate 路径 / panic 位置 / 导出符号（`rustdesk_core_main_args`、`get_rustdesk_app_name`）/ 日志文案；`Purslane`、`RustDesk Remote Desktop`、`org.rustdesk` 都是 0。这块要靠 crate 改名 + `--remap-path-prefix` + `--strip` 一起压，见上一条。
+      同一次扫描的网络串：`rustdesk.com` 在 dll 里命中 1，就是 `https://admin.rustdesk.com` 那条；`rustdesk.com/docs`、`rs-ny`、`api.rustdesk.com`、`rustdesk-client`、`rustdesk-server`、上游公钥、`carriez` 全 0。单文件 exe（payload 压缩过）里 `rustdesk.com` 0 处，只剩 payload 条目名 `librustdesk.dll` / `rustdesk.exe`。
+13. **两个上游「本机不响」的坑（2026-12-12 实机踩到，隐密层已绕开，别再照抄上游做法）**：
+    - `crate::common::check_process()` 在 Windows 上走 `wmic.exe`（`src/platform/windows.rs:5019 get_pids_with_first_arg_by_wmic`）。近期 Windows 11 已把 wmic 拆掉（本机 `Get-Command wmic` 空）⇒ 它**恒答「没有这个进程」**。谁用它做「有没有人活着」的判断，谁就会每拍堆一个进程：看门狗就是这么堆出两三个 `--server` 让它们抢 `\\.\pipe\<app>\query` 互相打死（`src/server.rs:703 ipc is occupied by another process, try kill it`）。⇒ 隐密层自己扫进程表（`listener_up()`）。上游别处（`--server` 自己、`check_process` 的各种用法）同样受影响的点：本机绿色版没装服务，只走过我们这条链，其余留观察。
+    - `hbb_common::config::Config` 的 option 是 `lazy_static` **进程内缓存**（`libs/hbb_common/src/config.rs:78 static ref CONFIG2`），只在首次访问时 load ⇒ 长跑进程（`--server`、看门狗）看不见别的进程改的 option。要看「外部改没改」必须走 `Config::get_option_from_file()`（vendor 侧新增）。上游 `--server` 里的 option 热更靠 ipc 推送，也是同一个道理。
 
 ## 8. 自查
 
@@ -583,3 +633,19 @@ dir "%LOCALAPPDATA%\stealth-<变体>"                           # 首启动解�
 - **已验证（本轮）**：`cargo test --locked --release --lib --features flutter,stealth`（身份 env：`DeskRelay` / `com.deskrelay` / `22116` / `DOCS=''`，rust 1.75 + vcpkg 静态）= **292 passed / 1 failed**，唯一失败是 `platform::windows::installer_handoff::directory::tests::protected_directory_enforces_creator_permissions`：非提权终端下 `fs::remove_dir` 拒绝访问，属环境性失败（该文件本轮未改）。上一轮 6 个失败（api 端口 / 2 个 lang / 2 个 rendezvous / 看门狗）全修好。改动 hunk 用 rustfmt 1.7.0（1.75 工具链）自查：`src/stealth.rs`、`src/lang.rs` 的新增部分、`libs/hbb_common/build.rs`、`src/core_main.rs` 干净，其余文件的 rustfmt 差异都在未改的旧代码里（不做无关格式化）。5 个 `.ps1` 过 PowerShell AST 解析。
 - **未验证（本轮，下次必须补）**：`targets=all` 在这个 sha 上复绿（android / mac / linux / ios 腿都没跑）；Android 全链路（gradle 打印的包名 `com.deskrelay.deskrelay`、`libhostcore.so`、`aapt dump badging`）没编过；Windows 重编 + 单文件打包 + `stealth\test-green-direct.ps1` 回环没跑（注意配置目录已是 `%APPDATA%\DeskRelay`、direct access 端口已是 `22118`）；看门狗实测（杀 `--server` / 杀看门狗 ⇒ 20s 内复活、`--stealth guard status`、`dir "%APPDATA%\DeskRelay\log\guard-*.lock"`）没跑；Defender 复扫与 `stealth\strings-scan.ps1` 前后对比没跑；**hard 分支（`stealth-hard` / `E:\work\rustdesk-hard`）还没同步这一轮改动**（它的 `libs/hbb_common` 仍是子模块 ⇒ vendor 要在 hard 上单独做一遍）。
 - **交付补丁要重生成**：vendor 之后基线 worktree 复验必须**不初始化子模块**（同名文件会撞），并且要处理 gitlink 删除（patch 里是 `deleted file mode 160000`）——`git am` 能否直接吃这条待实测，不行就在复验脚本里先 `git rm --cached libs/hbb_common`。
+
+2026-12-12 更新（清特征 / 清关键字 / PE 版本资源 + 看门狗实机，soft 分支）。
+
+- **这轮改了什么**：
+  - **PE 版本资源去品牌**（新发现的一块）：文件属性页那六个字段此前没人管 —— 桌面 exe 是 `RustDesk Remote Desktop` / `RustDesk` / `rustdesk.exe` / `Purslane Tech Pte. Ltd.` / 带 Purslane 的版权行，单文件 packer exe 也一样（它的字符串来自 `Cargo.toml` 的 `[package.metadata.winres]`）。现在：桌面腿走新脚本 `stealth/windows-brand.ps1`（`Runner.rc` 六个字段，身份取 `RUSTDESK_STEALTH_APP_NAME`/`_ORG`，`LegalCopyright` 留空，`-Mode restore` = `git checkout`），packer 腿走 `libs/portable/build.rs` 的 `set()` 覆盖。`stealth/strip-assets.sh` 里的 RC sed 删掉 ⇒ 一个文件只让一个写入者碰。CI windows 腿加独立步骤 `Brand the desktop version resource`。
+  - 看门狗判「有没有人在听」不再用上游 `check_process()`（Windows 走 `wmic.exe`，本机 wmic 已被拆 ⇒ 恒 false），改成自己扫进程表（`hbb_common::sysinfo`：`name()` + `cmd()`）；每拍从**文件**重读开关（`Config::get_option_from_file()` 绕 `CONFIG2` 缓存）；`listener-start.lock` 起锁防堆叠；哨兵值（`none`/`-`）不落配置 + 老构建留下的哨兵会被清掉。
+  - `client.rs` 的两条 docs 链接改走 `LINK_DOCS_*`（`SCRAP_X11_REF_URL`、登录屏那条）。
+- **已验证（本机，证据都在 `build\logs\`）**：
+  - 单测：`cargo test --locked --release --lib --features flutter,stealth stealth` = **13 passed / 0 failed**（`EXIT-TEST=0`，`guard-test-20261212.log`）。新增的几条各守一个坑：`a_listening_process_is_recognised_from_its_command_line`、`two_watchdogs_start_at_most_one_listener_per_beat`、`a_watchdog_notices_a_switch_flipped_while_it_was_running`、`an_option_written_by_another_process_is_readable_from_the_file`、`a_dead_watchdogs_slot_is_free_even_while_its_heartbeat_is_new`。
+  - 全链重编 + 打包：`strip-assets` → `cargo build --lib`（身份 env 全开）→ `dylib_virtual_display` → `windows-brand`（6/6 字段改写）→ `flutter build windows` → stage → `smoke --stealth status` → `windows-brand-restore` / `restore-assets`；然后 `generate.py` + 重编 packer ⇒ 单文件 `build\out\stealth-soft-portable-windows-x86_64.exe` **23 393 280 B**（`brand-verify-20261212.log`、`verify2-20261212.log`）。
+  - **两个 exe 的 PE 版本资源都对**：`ProductName` / `FileDescription` / `InternalName` = `DeskRelay`、`OriginalFilename` = `DeskRelay.exe`、`CompanyName` = `com.deskrelay`、`LegalCopyright` = 空（单文件 exe 与桌面 `rustdesk.exe` 各自 `VersionInfo` 直接读出来，`verify3-20261212.log` §1）。
+  - **关键字复扫**（`build\strings-scan.ps1`）：单文件 exe 里 `RustDesk Remote Desktop` / `Purslane` / `rustdesk.com` / `org.rustdesk` / `rs-ny` / `api.rustdesk.com` / 上游公钥 / `carriez` **全 0**，`rustdesk` 只剩 **1** 处 = payload 条目名 `.\librustdesk.dll`；`librustdesk.dll`（34 MB）里 `rustdesk` 381（crate 路径 / panic 位置 / 导出符号）、`rustdesk.com` 1（就是 `admin.rustdesk.com` 那条）、`Purslane` / `RustDesk Remote Desktop` / `org.rustdesk` 0；桌面 `rustdesk.exe` 里 `org.rustdesk` 1（method channel `org.rustdesk.rustdesk/host`）。
+  - **看门狗实机 `RESULT=ALL-PASS`（23/23）**，`build\test-guard.ps1` 对新的单文件跑：`authorize` 后两个看门狗 + 恰好一个 `--server`、`guard status` 认这个 listener 且两个 slot 都活；杀 `--server` ⇒ 被拉回且不堆叠；杀一个看门狗 ⇒ slot 被补回；两个都杀 ⇒ 没有残留看门狗、`guard status` 报 slot 死、listener 不受影响；`guard on` 重新武装；`guard off` ⇒ 在跑的两个看门狗一拍内自退（它自己读开关，不需要重启）；哨兵自愈；`status` 报钉死的 baked 中继、不再有 `baked="none"`、baked key 为空也对（`verify3-20261212.log` §3）。
+  - **回环连接** `build\test-green-direct.ps1 -App DeskRelay -PortBase 22116` = `EXIT-DIRECT=0`：`authorize` 起后台 ⇒ `:::22118` 在听 ⇒ hard 单文件 `--connect 127.0.0.1:22118` 连上（服务端 `log\cm\` 有 `Got new connection`）。日志里 `scrap` 的 `DuplicateOutput1 hr=0x80070005` / `Failed to copy screen to Windows buffer` 是这台机器当前会话没有可复制的桌面（DXGI），与本轮改动无关。
+- **未验证（下一轮补）**：CI（本月 Actions 额度不够，本轮没跑 ⇒ `targets=all` 新 sha 未复绿）；hard 分支没同步本轮改动（`libs/hbb_common` 仍是 submodule，见 §6.2 第 3 条）；hard 变体的单文件 / 看门狗没重编；iOS、linux、mac、android 腿都没在新 sha 上跑过。
+- **交付 patch 已按本轮 head 重生成并复验**：口径见 §6.2（`git apply` 复现不了 vendoring 那条腿，必须 `git am --binary -3`），四枚文件 + `sha256sums.txt` 在 `E:\work\`。

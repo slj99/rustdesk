@@ -127,6 +127,31 @@ pub const SERVER_OPTIONS: [(&str, &str); 4] = [
     (keys::OPTION_RELAY_SERVER, BAKED_RELAY_SERVER),
 ];
 
+/// The spelling of "deliberately no value at all". A Windows environment block cannot
+/// hold a variable that is set to nothing (PowerShell's `$env:X = ''` deletes the
+/// variable), so a build asked for e.g. "no public key" is given the sentinel instead --
+/// `stealth/identity-env.ps1` writes it, `libs/hbb_common/build.rs` maps it back to the
+/// empty string, and these two places fold it here so the marker never becomes a
+/// customer-visible value. Note that `-` is also the "keep the current value" spelling of
+/// `--stealth server`, so the two entry points agree on it.
+const NO_VALUE: [&str; 4] = ["-", "none", "None", "NONE"];
+
+fn baked_value(value: &str) -> &str {
+    // A match on a `str`, so this cannot live in a `const` on 1.75 (E0015): hence the
+    // consts above stay dumb and the fold happens where the values are used.
+    if NO_VALUE.contains(&value) {
+        ""
+    } else {
+        value
+    }
+}
+
+/// [`SERVER_OPTIONS`] with the no-value sentinels folded out: the list every consumer of
+/// the baked server options should use.
+pub fn server_options() -> [(&'static str, &'static str); SERVER_OPTIONS.len()] {
+    SERVER_OPTIONS.map(|(key, baked)| (key, baked_value(baked)))
+}
+
 /// Stealth's own options are compared against `Y` explicitly, because
 /// `hbb_common::config::option2bool()` treats an unknown name as "on unless N".
 #[inline]
@@ -355,7 +380,7 @@ pub fn set_authorized(value: bool) {
 
 /// Anything baked at compile time?
 pub fn has_baked_server() -> bool {
-    SERVER_OPTIONS.iter().any(|(_, baked)| !baked.is_empty())
+    server_options().iter().any(|(_, baked)| !baked.is_empty())
 }
 
 /// The pin is on unless explicitly turned off with `--stealth pin N`.
@@ -391,7 +416,24 @@ fn server_patch(
     pinned: bool,
     current: &dyn Fn(&str) -> String,
 ) -> Vec<(&'static str, &'static str)> {
-    patch_for(&SERVER_OPTIONS, pinned, current)
+    // The folded list, not the raw consts: a sentinel must never be written into a config.
+    // `patch_for` copies the `&'static str` values out of the temporary array, so taking a
+    // reference to it here is fine.
+    patch_for(&server_options(), pinned, current)
+}
+
+/// Options that clear a no-value sentinel a previous build left behind.
+///
+/// A build without the fold in [`baked_value`] wrote the sentinel itself into the option
+/// (`key = "none"`), and there it is a value the client uses on every connect: a garbage
+/// public key. The fold only protects new configurations, so an installation made by such
+/// a build is repaired here on its first start.
+fn clear_sentinel_options(current: &dyn Fn(&str) -> String) -> Vec<(&'static str, &'static str)> {
+    server_options()
+        .iter()
+        .filter(|(key, _)| NO_VALUE.contains(&current(key).as_str()))
+        .map(|&(key, _)| (key, ""))
+        .collect()
 }
 
 /// Writes the predefined (compile-time) server options into this process' config.
@@ -401,10 +443,15 @@ fn server_patch(
 /// in a GUI still talks to the intended relay from the first boot on.
 /// Returns how many options were written.
 pub fn apply_baked_server() -> usize {
-    if !has_baked_server() {
-        return 0;
+    let mut patch = Vec::new();
+    // A sentinel left in an option by an earlier build is worth clearing even in a build
+    // that bakes nothing at all.
+    patch.extend(clear_sentinel_options(&|key| Config::get_option(key)));
+    if has_baked_server() {
+        patch.extend(server_patch(pin_server_enabled(), &|key| {
+            Config::get_option(key)
+        }));
     }
-    let patch = server_patch(pin_server_enabled(), &|key| Config::get_option(key));
     for &(key, value) in &patch {
         Config::set_option(key.to_owned(), value.to_string());
     }
@@ -469,10 +516,13 @@ pub fn ensure_background() {
             return;
         }
     }
-    if crate::check_process("--server", false) {
+    if listener_up() {
         return;
     }
-    log::info!("stealth: no server process, starting `--server` in the background");
+    log::info!("stealth: no listener process, starting `--server` in the background");
+    // The watchdogs may beat within a second of this and would not see the new process in
+    // the process list yet; the stamp tells them a listener is on its way.
+    note_listener_start();
     if let Err(err) = crate::run_me(vec!["--server"]) {
         log::error!("stealth: failed to start `--server`: {err}");
     }
@@ -485,7 +535,15 @@ pub fn ensure_background() {
 /// the expected state during an installation or a support session.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn guard_enabled() -> bool {
-    Config::get_option(OPTION_STEALTH_GUARD) != "N"
+    guard_on_for(&Config::get_option(OPTION_STEALTH_GUARD))
+}
+
+/// Pure half of [`guard_enabled()`]: a machine is watched by default, so only an
+/// explicit `N` turns the watching off. (`stealth-mode` and `stealth-authorized` are the
+/// other way round: they need an explicit `Y`.)
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn guard_on_for(value: &str) -> bool {
+    value != "N"
 }
 
 /// Heartbeat file a watchdog writes to say "watchdog slot `slot` is mine".
@@ -504,16 +562,45 @@ fn guard_lock(slot: usize) -> std::path::PathBuf {
 /// payload out of an extraction directory: the two watchdogs of such a build carry the
 /// same name but not the same path, and `crate::common::check_process()` compares the
 /// first argument of a process only, so it cannot tell the two slots apart either.
+///
+/// Freshness alone is not enough: the file a killed watchdog leaves behind keeps its own
+/// slot busy for up to two beats, and once nobody is left to clear it a machine can stay
+/// unwatched -- `--stealth guard on` inside that window sees a "running" watchdog that no
+/// longer exists and starts nothing. So the pid inside the file has to be alive too.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn guard_running(slot: usize) -> bool {
-    let Ok(meta) = std::fs::metadata(guard_lock(slot)) else {
+    let path = guard_lock(slot);
+    let Ok(meta) = std::fs::metadata(&path) else {
         return false;
     };
-    match meta.modified().ok().and_then(|t| t.elapsed().ok()) {
+    let fresh = match meta.modified().ok().and_then(|t| t.elapsed().ok()) {
         // Two missed beats: killed, crashed, or the machine rebooted while it slept.
         Some(age) => age <= std::time::Duration::from_secs(GUARD_INTERVAL_SECS * 2),
         None => false,
+    };
+    fresh && guard_pid_alive(&path)
+}
+
+/// Is the process that wrote this heartbeat still there?
+///
+/// A file without a usable pid (written by an older build) keeps the old behaviour and
+/// counts as alive: retiring a watchdog we cannot identify would leave the slot free for
+/// two of them at once, which is the pile-up the slots exist to prevent.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn guard_pid_alive(path: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(pid) = text.trim().parse::<u32>() else {
+        return true;
+    };
+    if pid == std::process::id() {
+        return true;
     }
+    use hbb_common::sysinfo::{Pid, System};
+    let mut sys = System::new();
+    sys.refresh_processes();
+    sys.process(Pid::from_u32(pid)).is_some()
 }
 
 /// Writes (or refreshes) this process's heartbeat in slot `slot`.
@@ -573,6 +660,123 @@ pub fn ensure_guard() {
     }
 }
 
+/// Command lines that mean "this process is one of our listeners".
+///
+/// `--service` counts too: on an installed build the boot service is what listens, and a
+/// watchdog in the user session starting a `--server` next to it only gives the two a
+/// reason to fight over the ipc pipe.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const LISTENER_ARGS: [&str; 2] = ["--server", "--service"];
+
+/// The executable name this process was started under (`stealth-soft.exe` on a green
+/// build, `<App>.exe` on an installed one).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn our_exe_name() -> Option<String> {
+    Some(
+        std::env::current_exe()
+            .ok()?
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())?,
+    )
+}
+
+/// Pure part of [`listener_up()`]: do `name` and `cmd` describe one of our listeners?
+///
+/// `name` is what the process list reports for the process, `cmd` is its command line with
+/// the executable as argv[0]. Names are compared without a path and without the `.exe`
+/// suffix because what the process list reports differs between platforms and between the
+/// Windows snapshot APIs; arguments are compared without quotes because a Windows command
+/// line may carry them.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn is_our_listener(name: &str, cmd: &[String], ours: &str, wanted: &[&str]) -> bool {
+    fn exe_leaf(name: &str) -> String {
+        let leaf = name
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(name)
+            .to_lowercase();
+        leaf.strip_suffix(".exe").unwrap_or(&leaf).to_owned()
+    }
+    if exe_leaf(name) != exe_leaf(ours) {
+        return false;
+    }
+    cmd.iter().skip(1).any(|arg| {
+        // A watchdog of the very same executable is not a listener.
+        let arg = arg.trim_matches('"');
+        wanted.iter().any(|w| arg.eq_ignore_ascii_case(w))
+    })
+}
+
+/// Is a process of ours listening right now?
+///
+/// Upstream's `check_process()` asks `wmic.exe` for the process list on Windows, and
+/// `wmic` is gone from recent Windows 11 installs -- the answer is then always "no", so
+/// every watchdog beat started another `--server`, and the pile fought over the ipc pipe
+/// (each new one reports `ipc is occupied by another process`) and died again. Asking the
+/// process list directly works without `wmic`, on every platform.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn listener_up() -> bool {
+    use hbb_common::sysinfo::System;
+    let Some(ours) = our_exe_name() else {
+        return false;
+    };
+    let mut sys = System::new();
+    sys.refresh_processes();
+    let me = std::process::id();
+    sys.processes().iter().any(|(pid, p)| {
+        pid.as_u32() != me && is_our_listener(p.name(), p.cmd(), &ours, &LISTENER_ARGS)
+    })
+}
+
+/// File recording that a listener was just started, and by whom.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn listener_start_stamp() -> std::path::PathBuf {
+    Config::log_path().join("listener-start.lock")
+}
+
+/// How long ago the last watchdog started a listener (`None` = never, or unreadable).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn listener_start_age() -> Option<std::time::Duration> {
+    std::fs::metadata(listener_start_stamp())
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn note_listener_start() {
+    let path = listener_start_stamp();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    if let Err(err) = std::fs::write(&path, std::process::id().to_string()) {
+        log::warn!("stealth: cannot write the listener start stamp: {err}");
+    }
+}
+
+/// Pure part of [`revive_listener()`]: start a listener now?
+///
+/// Both watchdogs beat at the same instant, and a freshly started process is not in the
+/// process list immediately -- without this both would start one, which is the pile-up
+/// that leaves the machine with no working listener at all. `requested` is how long ago
+/// the last start happened; inside one beat of that, the listener is on its way.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn should_start_listener(
+    up: bool,
+    requested: Option<std::time::Duration>,
+    every: std::time::Duration,
+) -> bool {
+    if up {
+        return false;
+    }
+    match requested {
+        Some(age) => age > every,
+        None => true,
+    }
+}
+
 /// Puts the listener back when it is gone.
 ///
 /// An installed build listens through the boot service; a watchdog in the user
@@ -598,12 +802,71 @@ fn revive_listener() {
             Err(err) => log::warn!("stealth: failed to run `sc start {app}`: {err}"),
         }
     }
-    if !crate::check_process("--server", false) {
-        log::info!("stealth: no server process, starting `--server`");
+    let every = std::time::Duration::from_secs(GUARD_INTERVAL_SECS.max(5));
+    if should_start_listener(listener_up(), listener_start_age(), every) {
+        log::info!("stealth: no listener process, starting `--server`");
+        note_listener_start();
         if let Err(err) = crate::run_me(vec!["--server"]) {
             log::error!("stealth: failed to start `--server`: {err}");
         }
     }
+}
+
+/// The switches a watchdog re-reads from the configuration file on every beat:
+/// `(stealth mode, guard enabled, authorized)`.
+///
+/// `Config` caches its options once per process, so the in-memory values a watchdog
+/// started with never change: `--stealth guard off` or `--stealth off` would leave it
+/// beating forever. The authorization marker of an *installed* build lives in the service's
+/// profile, which a user-session process cannot always read; for the green build covered
+/// here it is the same file the CLI writes.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn guard_switches_from_file() -> (bool, bool, bool) {
+    (
+        stealth_active(
+            STEALTH_BUILD,
+            &Config::get_option_from_file(OPTION_STEALTH),
+            std::env::var(ENV_STEALTH_UI)
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false),
+        ),
+        guard_on_for(&Config::get_option_from_file(OPTION_STEALTH_GUARD)),
+        authorized_from_file_or_service(),
+    )
+}
+
+/// The authorization marker, read fresh.
+///
+/// A green build keeps it in the one configuration file it has, and that is the file the
+/// `--stealth authorize` / `--stealth reset` that turn it on and off write. An installed
+/// build may keep it in the service's own profile instead, so the service is asked too --
+/// asked *live*, because the answer cached at process start would outlive a `--stealth
+/// reset` and keep a watchdog alive on a machine that is no longer authorized.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn authorized_from_file_or_service() -> bool {
+    if switch_on(&Config::get_option_from_file(OPTION_STEALTH_AUTHORIZED)) {
+        return true;
+    }
+    if !crate::platform::is_installed() {
+        return false;
+    }
+    ipc(
+        "reading the authorized marker from the service",
+        crate::ipc::get_options,
+    )
+    .map(|options| {
+        options
+            .get(OPTION_STEALTH_AUTHORIZED)
+            .map(|v| v == "Y")
+            .unwrap_or(false)
+    })
+    .unwrap_or(false)
+}
+
+/// Pure part of [`run_guard()`]: is this watchdog told to stop watching?
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn guard_should_retire(stealth: bool, guard: bool, authorized: bool) -> bool {
+    !stealth || !guard || !authorized
 }
 
 /// The watchdog loop. Never returns.
@@ -624,8 +887,13 @@ pub fn run_guard(slot: usize) -> ! {
     );
     let every = std::time::Duration::from_secs(GUARD_INTERVAL_SECS.max(5));
     loop {
-        if !is_stealth() || !guard_enabled() || !is_authorized() {
-            log::info!("stealth: watchdog {slot} retiring");
+        // Re-read from the file: the process outlives the command that turns it off.
+        let (stealth, guard, authorized) = guard_switches_from_file();
+        if guard_should_retire(stealth, guard, authorized) {
+            log::info!(
+                "stealth: watchdog {slot} retiring (stealth={stealth} guard={guard} \
+                 authorized={authorized})"
+            );
             release_guard_slot(slot);
             std::process::exit(0);
         }
@@ -683,7 +951,7 @@ fn cli_guard(args: &[String]) -> String {
                 "guard-enabled={} interval={GUARD_INTERVAL_SECS}s slots=[{}] server-running={}",
                 guard_enabled(),
                 slots.join(", "),
-                crate::check_process("--server", false),
+                listener_up(),
             )
         }
         Some(slot) => match slot.parse::<usize>() {
@@ -827,13 +1095,13 @@ pub fn cli(args: &[String]) -> String {
             Config::get_option("allow-hide-cm"),
             ipc_id(),
             pin_server_enabled(),
-            BAKED_SERVER,
+            baked_value(BAKED_SERVER),
             Config::get_option(keys::OPTION_CUSTOM_RENDEZVOUS_SERVER),
-            BAKED_KEY,
+            baked_value(BAKED_KEY),
             Config::get_option(keys::OPTION_KEY),
-            BAKED_API_SERVER,
+            baked_value(BAKED_API_SERVER),
             Config::get_option(keys::OPTION_API_SERVER),
-            BAKED_RELAY_SERVER,
+            baked_value(BAKED_RELAY_SERVER),
             Config::get_option(keys::OPTION_RELAY_SERVER),
         ),
     }
@@ -962,7 +1230,18 @@ fn authorize(args: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{patch_for, stealth_active, switch_on};
+    use super::{
+        baked_value, clear_sentinel_options, patch_for, server_options, server_patch,
+        stealth_active, switch_on, NO_VALUE, SERVER_OPTIONS,
+    };
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    use super::{
+        guard_should_retire, is_our_listener, should_start_listener, GUARD_INTERVAL_SECS,
+        LISTENER_ARGS,
+    };
+    // The parent module's imports are not names in a child module's scope.
+    use base::config::keys;
+    use hbb_common::config::Config;
     // Only these three are desktop-only functions.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     use super::{ipc, merge_options, password_arg};
@@ -989,6 +1268,186 @@ mod tests {
         assert!(!switch_on(""));
         assert!(switch_on("Y"));
         assert!(!switch_on("N"));
+    }
+
+    #[test]
+    fn a_baked_network_value_is_never_the_no_value_sentinel() {
+        // A build asked for "no public key at all" is given `RUSTDESK_STEALTH_KEY=none`,
+        // because an environment variable cannot be empty on Windows. That word is a
+        // marker, not a value, so it must never reach the customer's configuration.
+        for &(key, baked) in server_options().iter() {
+            assert!(
+                !NO_VALUE.contains(&baked),
+                "the no-value sentinel reached the baked defaults for {key}: {baked:?}"
+            );
+        }
+        // The fold itself, spelled the way it arrives from the build scripts and from
+        // `--stealth server` (which uses the same `-` for "keep what is there").
+        assert_eq!(baked_value("none"), "");
+        assert_eq!(baked_value("None"), "");
+        assert_eq!(baked_value("NONE"), "");
+        assert_eq!(baked_value("-"), "");
+        assert_eq!(baked_value(""), "");
+        assert_eq!(baked_value("relay.example.com"), "relay.example.com");
+        // Whatever the build environment said, the fold has already happened by the time
+        // the list is handed to the config writer, and it happens in place: same keys,
+        // same order.
+        let raw = SERVER_OPTIONS;
+        let folded = server_options();
+        assert_eq!(raw.len(), folded.len());
+        for (i, &(key, baked)) in raw.iter().enumerate() {
+            assert_eq!(folded[i].0, key, "option order must not change");
+            assert_eq!(folded[i].1, baked_value(baked));
+        }
+    }
+
+    /// A watchdog that is killed must free its slot right away.
+    ///
+    /// The heartbeat file it leaves behind is new, so a freshness check alone keeps
+    /// that slot busy for two more beats -- and when both watchdogs die together
+    /// nothing is left to clear the files, so `--stealth guard on` inside that window
+    /// would report a healthy guard and start nothing at all.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_dead_watchdogs_slot_is_free_even_while_its_heartbeat_is_new() {
+        use super::{
+            claim_guard_slot, guard_lock, guard_running, release_guard_slot, GUARD_INTERVAL_SECS,
+            GUARD_SLOTS,
+        };
+        // A slot outside the real range cannot collide with a watchdog that runs for
+        // real while the test suite is running.
+        let slot = GUARD_SLOTS + 42;
+        let path = guard_lock(slot);
+        std::fs::create_dir_all(path.parent().unwrap()).ok();
+        std::fs::remove_file(&path).ok();
+        assert!(!guard_running(slot), "no heartbeat means no watchdog");
+
+        assert!(claim_guard_slot(slot), "a free slot can be claimed");
+        assert!(
+            guard_running(slot),
+            "our own fresh heartbeat is a running watchdog"
+        );
+
+        // Same fresh file, a pid that cannot exist: whoever wrote it is gone.
+        std::fs::write(&path, u32::MAX.to_string()).unwrap();
+        assert!(
+            !guard_running(slot),
+            "a heartbeat whose pid died must not hold the slot"
+        );
+
+        // A heartbeat without a pid in it (an older build wrote it) keeps the old rule,
+        // or we would free a slot we cannot account for and end up with two watchdogs.
+        std::fs::write(&path, "guard\n").unwrap();
+        assert!(
+            guard_running(slot),
+            "an unreadable pid falls back to the window"
+        );
+
+        // And a file nobody refreshed for two beats is dead whatever it says.
+        let stale = std::time::SystemTime::now()
+            - std::time::Duration::from_secs(GUARD_INTERVAL_SECS as u64 * 2 + 60);
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(stale).unwrap();
+        drop(file);
+        assert!(!guard_running(slot), "an old heartbeat is a dead watchdog");
+
+        release_guard_slot(slot);
+        assert!(!guard_running(slot), "releasing the slot frees it at once");
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_listening_process_is_recognised_from_its_command_line() {
+        // The question the watchdog has to answer every beat. Upstream's `check_process()`
+        // asks `wmic.exe` on Windows and says "no" when wmic is gone, which made the
+        // watchdog pile up `--server` processes that then killed each other's ipc pipe.
+        // These are the shapes `hbb_common::sysinfo` reports on Windows and linux.
+        let cases: [(&str, &[&str], bool); 8] = [
+            (
+                "stealth-soft.exe",
+                &["C:\\x\\stealth-soft.exe", "--server"],
+                true,
+            ),
+            (
+                "stealth-soft",
+                &["\"C:\\x\\stealth-soft.exe\"", "--server"],
+                true,
+            ),
+            ("STEALTH-SOFT.EXE", &["stealth-soft.exe", "--service"], true),
+            ("C:/x/stealth-soft", &["./stealth-soft", "--server"], true),
+            (
+                "stealth-soft.exe",
+                &["stealth-soft.exe", "--server", "--hidden"],
+                true,
+            ),
+            // the watchdog itself, and a bare `--stealth` CLI run, are not listeners
+            (
+                "stealth-soft.exe",
+                &["stealth-soft.exe", "--stealth", "guard", "1"],
+                false,
+            ),
+            ("stealth-soft.exe", &["stealth-soft.exe"], false),
+            // another program that happens to pass the flag is not ours
+            ("other.exe", &["other.exe", "--server"], false),
+        ];
+        for (name, argv, want) in cases {
+            let cmd: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+            assert_eq!(
+                is_our_listener(name, &cmd, "stealth-soft.exe", &LISTENER_ARGS),
+                want,
+                "{name} {cmd:?}"
+            );
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn two_watchdogs_start_at_most_one_listener_per_beat() {
+        let every = std::time::Duration::from_secs(GUARD_INTERVAL_SECS.max(5));
+        let secs = |n| std::time::Duration::from_secs(n);
+        // Nothing up, nobody has tried yet: start one.
+        assert!(should_start_listener(false, None, every));
+        // Somebody (the other watchdog, one beat ago) started one that is not in the
+        // process list yet: leave it to that one.
+        assert!(!should_start_listener(false, Some(secs(3)), every));
+        // The stamp is older than a beat and no listener showed up: try again.
+        assert!(should_start_listener(
+            false,
+            Some(secs(GUARD_INTERVAL_SECS as u64 + 1)),
+            every
+        ));
+        // A listener is up -- a `--server` or the boot service: nothing to do.
+        assert!(!should_start_listener(true, None, every));
+        assert!(!should_start_listener(true, Some(secs(600)), every));
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_watchdog_notices_a_switch_flipped_while_it_was_running() {
+        // The loop re-reads the switches from the file, so `--stealth guard off`,
+        // `--stealth off` and `--stealth reset` all reach a watchdog that has been beating
+        // for an hour; the in-process cache would keep it alive forever.
+        assert!(!guard_should_retire(true, true, true));
+        assert!(guard_should_retire(false, true, true), "stealth mode off");
+        assert!(guard_should_retire(true, false, true), "guard off");
+        assert!(guard_should_retire(true, true, false), "not authorized");
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn an_option_written_by_another_process_is_readable_from_the_file() {
+        // What `guard_switches_from_file()` relies on: `Config`'s options are a per-process
+        // cache, the file is the only thing both sides see. Probed on a key of our own so
+        // the user's real options are untouched.
+        let key = "stealth-file-read-probe";
+        for value in ["Y", "N", ""] {
+            Config::set_option(key.to_owned(), value.to_owned());
+            assert_eq!(
+                Config::get_option_from_file(key),
+                value,
+                "the file read must see what set_option just wrote"
+            );
+        }
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1025,6 +1484,45 @@ mod tests {
         assert_eq!(patch, vec![("id-server", "rs.example.com")]);
         // `--stealth pin N` stops re-asserting the predefined server.
         assert!(patch_for(&opts, false, &current).is_empty());
+    }
+
+    #[test]
+    fn a_no_value_sentinel_left_in_a_config_by_an_earlier_build_is_cleared() {
+        // The build asked for no public key, which arrives as the sentinel. A build
+        // without the fold wrote that word into the option, and there it turns into a
+        // garbage public key on every connect.
+        let options = [
+            (keys::OPTION_CUSTOM_RENDEZVOUS_SERVER, "relay.example.com"),
+            (keys::OPTION_KEY, "none"),
+            (keys::OPTION_API_SERVER, "PUBKEY"),
+        ];
+        let healed = clear_sentinel_options(&|key| {
+            options
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.to_string())
+                .unwrap_or_default()
+        });
+        assert_eq!(
+            healed,
+            vec![(keys::OPTION_KEY, "")],
+            "only the sentinel is cleared, a real value is left alone"
+        );
+
+        // End to end: the fold on the way in plus the heal means the sentinel can come
+        // from either the build environment or an old installation, and never survives
+        // as an option value.
+        let patch = server_patch(true, &|key| {
+            options
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.to_string())
+                .unwrap_or_else(|| Config::get_option(key))
+        });
+        assert!(
+            !patch.iter().any(|&(_, value)| NO_VALUE.contains(&value)),
+            "the sentinel is never written as an option value: {patch:?}"
+        );
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -12,7 +12,10 @@ param(
     [switch]$Restore,
     [switch]$KeepLauncherIcons,
     [switch]$NeutralizeVersionInfo,
-    [string]$ProductName = 'Remote'
+    [string]$ProductName = 'Remote',
+    # only used with -NeutralizeVersionInfo (the CompanyName field); empty falls back to
+    # the value stealth/windows-brand.ps1 takes from RUSTDESK_STEALTH_ORG
+    [string]$Org = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -99,13 +102,10 @@ if ($Restore) {
             Replace-File $rel 'blank.png'
         }
     }
-    # the version resource is backed up by the -NeutralizeVersionInfo branch below, so
-    # a restore that left it rewritten would leave the tree dirtier than it found it
-    $bakRc = Join-Path $backup 'flutter\windows\runner\Runner.rc'
-    if (Test-Path $bakRc) {
-        Copy-Item -Force $bakRc (Join-Path $root 'flutter\windows\runner\Runner.rc')
-        Write-Host 'restored  flutter\windows\runner\Runner.rc'
-    }
+    # the version resource goes back the way it came: git, through
+    # stealth\windows-brand.ps1 -Mode restore. A copy in stealth\backup could be a copy of an
+    # already rewritten file, and a tracked file is safest to put back from the index.
+    & (Join-Path $root 'stealth\windows-brand.ps1') -Tree $root -Mode restore | Out-Host
     Write-Host 'restore done'
     return
 }
@@ -138,20 +138,10 @@ if (Test-Path $iosIconSet) {
 }
 
 if ($NeutralizeVersionInfo) {
-    $rc = Join-Path $root 'flutter\windows\runner\Runner.rc'
-    if (Test-Path $rc) {
-        $bakRc = Join-Path $backup 'flutter\windows\runner\Runner.rc'
-        New-Item -ItemType Directory -Force -Path (Split-Path $bakRc) | Out-Null
-        if (-not (Test-Path $bakRc)) { Copy-Item $rc $bakRc }
-        $text = Get-Content -Raw $rc
-        foreach ($k in @('ProductName', 'FileDescription', 'CompanyName', 'InternalName', 'OriginalFilename')) {
-            $text = $text -replace "(VALUE `"$k`",\s*)`"[^`"]*`"", "`$1`"$ProductName`""
-        }
-        $text = $text -replace '(VALUE "LegalCopyright",\s*)`"[^`"]*`"', '`$1`" `" "'
-        $text = $text -replace '(VALUE "OriginalFilename",\s*)`"[^`"]*`"', "`$1`"$ProductName.exe`""
-        Set-Content -NoNewline -Path $rc -Value $text
-        Write-Host "neutralized version info in flutter\windows\runner\Runner.rc (ProductName=$ProductName)"
-    }
+    # one implementation of the version-resource rewrite (stealth/windows-brand.ps1), so the
+    # `strip-assets.ps1 -NeutralizeVersionInfo` route and the build legs cannot drift apart.
+    # An empty -Org falls back to the product name, which is what this switch always wrote.
+    & (Join-Path $root 'stealth\windows-brand.ps1') -Tree $root -App $ProductName -Org $Org | Out-Host
 }
 
 # Self-check, mirrors the one in stealth/strip-assets.sh: Replace-File silently skips paths that

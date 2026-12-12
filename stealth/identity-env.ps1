@@ -19,10 +19,13 @@ Usage (dot-source, then call):
   . stealth\identity-env.ps1
   Set-StealthIdentity -App DeskRelay -Org com.deskrelay -PortBase 22116 -Docs ''
 
-`-Docs` is special: an empty value is meaningful (no documentation host at all, so the
-translated help links render as nothing), which is why "not passed" is spelled by the
-sentinel `__unset__` instead of an empty string. Everything else: an empty value means
-"leave it to the crate default", i.e. upstream's value.
+Some values mean something when they are *empty*: `-Docs ''` is "this build shows no
+help link", `-Key ''` / `-UpdateHost ''` / `-VerType ''` / `-Server ''` are "no public
+key / no update-check URL or type names / no predefined relay host". Those are written
+into the environment as the `none` sentinel, because Windows cannot hold an empty
+variable (and `-Docs` additionally spells "not passed at all" as `__unset__`, since an
+empty string is meaningful there). Every other empty parameter means "leave it to the
+crate default", i.e. upstream's value -- so only pass what you actually mean.
 #>
 function Set-StealthIdentity {
     param(
@@ -48,12 +51,8 @@ function Set-StealthIdentity {
         RUSTDESK_STEALTH_APP_NAME     = $App
         RUSTDESK_STEALTH_ORG          = $Org
         RUSTDESK_STEALTH_PORT_BASE    = $PortBase
-        RUSTDESK_STEALTH_SERVER       = $Server
-        RUSTDESK_STEALTH_KEY          = $Key
         RUSTDESK_STEALTH_API          = $Api
         RUSTDESK_STEALTH_RELAY        = $Relay
-        RUSTDESK_STEALTH_UPDATE_HOST  = $UpdateHost
-        RUSTDESK_STEALTH_VER_TYPE     = $VerType
         RUSTDESK_STEALTH_APP_ID       = $AppId
         RUSTDESK_STEALTH_APP_LABEL    = $AppLabel
         RUSTDESK_STEALTH_NATIVE_LIB   = $NativeLib
@@ -62,12 +61,42 @@ function Set-StealthIdentity {
         $value = $map[$name]
         if ($value) { Set-Item -Path "Env:$name" -Value $value }
     }
-    if ($Docs -ne '__unset__') { Set-Item -Path 'Env:RUSTDESK_STEALTH_DOCS' -Value $Docs }
+
+    # Variables where "no value at all" is a meaningful setting. An empty parameter is
+    # written as the `none` sentinel, because a Windows environment block cannot hold an
+    # empty variable and PowerShell's `$env:X = ''` deletes it: the build scripts could
+    # not tell an intentionally empty value from an unset one (unset = keep upstream's
+    # name). libs/hbb_common/build.rs maps the sentinel back to the empty string.
+    # The emptiness only counts when the parameter is named explicitly; `-Docs` spells
+    # "not passed at all" as `__unset__` because an empty string is taken there.
+    $nullable = [ordered]@{
+        RUSTDESK_STEALTH_DOCS        = $Docs
+        RUSTDESK_STEALTH_SERVER      = $Server
+        RUSTDESK_STEALTH_KEY         = $Key
+        RUSTDESK_STEALTH_UPDATE_HOST = $UpdateHost
+        RUSTDESK_STEALTH_VER_TYPE    = $VerType
+    }
+    $paramOf = @{
+        RUSTDESK_STEALTH_DOCS        = 'Docs'
+        RUSTDESK_STEALTH_SERVER      = 'Server'
+        RUSTDESK_STEALTH_KEY         = 'Key'
+        RUSTDESK_STEALTH_UPDATE_HOST = 'UpdateHost'
+        RUSTDESK_STEALTH_VER_TYPE    = 'VerType'
+    }
+    foreach ($name in $nullable.Keys) {
+        $value = [string]$nullable[$name]
+        if ($value -eq '__unset__') { continue }
+        if ($value) {
+            Set-Item -Path "Env:$name" -Value $value
+        } elseif ($PSBoundParameters.ContainsKey($paramOf[$name])) {
+            Set-Item -Path "Env:$name" -Value 'none'
+        }
+    }
 
     # What the build is going to look like on the machine, spelled out once so a build
     # log answers "which identity did this artifact carry" without opening the binary.
     $app = if ($App) { $App } else { 'RustDesk (upstream)' }
     $pkg = if ($AppId) { $AppId } elseif ($App -and $Org) { ($Org + '.' + $App).ToLower() } else { 'com.hostapp.core (neutral default)' }
     "identity     : app=$app org=$(if ($Org) { $Org } else { 'com.carriez (upstream)' }) port-base=$(if ($PortBase) { $PortBase } else { '21116 (upstream)' })"
-    "identity     : android package=$pkg native=$(if ($NativeLib) { $NativeLib } else { 'rustdesk (upstream)' }) docs=$(if ($Docs -eq '__unset__') { 'upstream' } elseif ($Docs) { $Docs } else { '<none>' })"
+    "identity     : android package=$pkg native=$(if ($NativeLib) { $NativeLib } else { 'hostcore (neutral default)' }) docs=$(if ($Docs -eq '__unset__') { 'upstream' } elseif ($Docs) { $Docs } else { '<none>' })"
 }

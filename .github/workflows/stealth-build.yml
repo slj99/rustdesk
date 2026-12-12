@@ -127,8 +127,11 @@ env:
   RUSTDESK_STEALTH_APP_NAME: ${{ inputs.stealth-app }}
   RUSTDESK_STEALTH_ORG: ${{ inputs.stealth-org }}
   RUSTDESK_STEALTH_PORT_BASE: ${{ inputs.stealth-port-base }}
-  RUSTDESK_STEALTH_DOCS: ${{ inputs.stealth-docs }}
-  RUSTDESK_STEALTH_VER_TYPE: ${{ inputs.stealth-ver-type }}
+  # For these two, "empty" is a setting rather than "not set": no help links, no
+  # update-check names. An Actions variable cannot be exported empty, so the `none`
+  # sentinel (libs/hbb_common/build.rs) is what spells it.
+  RUSTDESK_STEALTH_DOCS: ${{ inputs.stealth-docs || 'none' }}
+  RUSTDESK_STEALTH_VER_TYPE: ${{ inputs.stealth-ver-type || 'none' }}
 
 permissions:
   contents: read
@@ -327,6 +330,14 @@ jobs:
         if: ${{ inputs.strip-brand && env.VARIANT == 'soft' }}
         shell: bash
         run: bash stealth/strip-assets.sh
+
+      - name: Brand the desktop version resource
+        # File properties are the fingerprint a scanner or a curious user reads first, and
+        # flutter/windows/runner/Runner.rc still spells RustDesk / Purslane Tech there.
+        # Rewritten from the same identity environment before CMake compiles it.
+        if: ${{ hashFiles('stealth/windows-brand.ps1') != '' }}
+        shell: pwsh
+        run: ./stealth/windows-brand.ps1
 
       - name: Build rustdesk
         # build.py = upstream's entry point: it builds libs/virtual_display/dylib, then

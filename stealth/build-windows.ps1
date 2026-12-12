@@ -46,8 +46,9 @@ Set-StealthIdentity -App $App -Org $Org -PortBase $PortBase -Docs $Docs `
     -Server $Server -Key $Key -Api $Api -Relay $Relay
 
 if (-not $KeepBranding) {
-    # the PE version resource follows $App; blank images come from the same script CI uses
-    & (Join-Path $root 'stealth\strip-assets.ps1') -NeutralizeVersionInfo -ProductName $(if ($App) { $App } else { 'Remote' })
+    # the PE version resource follows $App/$Org; blank images come from the same script CI uses
+    & (Join-Path $root 'stealth\strip-assets.ps1') -NeutralizeVersionInfo `
+        -ProductName $(if ($App) { $App } else { 'Remote' }) -Org $Org
 }
 
 $all = "$Features,stealth"

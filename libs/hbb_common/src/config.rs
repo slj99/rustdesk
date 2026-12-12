@@ -125,6 +125,11 @@ pub const LINK_DOCS_MAC_PERMISSION: &str =
     concat!(env!("HBB_IDENTITY_DOCS"), "client/mac/#enable-permissions");
 pub const LINK_DOCS_WAYLAND: &str =
     concat!(env!("HBB_IDENTITY_DOCS"), "client/linux/#x11-required");
+// The chapter the login-error message box links to on a wayland machine (a login screen
+// under wayland cannot be remote-controlled). Same reason as above: the URL is a string
+// a scanner could match on, so it is spelled from the build's documentation host.
+pub const LINK_DOCS_LOGIN_SCREEN: &str =
+    concat!(env!("HBB_IDENTITY_DOCS"), "manual/linux/#login-screen");
 
 lazy_static::lazy_static! {
     // Lookup keys the UI passes to open a documentation chapter. No caller spells
@@ -630,7 +635,10 @@ impl Config2 {
     pub fn get_trusted_device_stores() -> crate::ResultType<(String, String)> {
         let _lock = CONFIG2.read().unwrap();
         let config: Self = try_load_path(Self::file())?;
-        Ok((config.trusted_devices_v2()?.to_owned(), config.trusted_devices))
+        Ok((
+            config.trusted_devices_v2()?.to_owned(),
+            config.trusted_devices,
+        ))
     }
 
     pub fn has_trusted_devices_v2() -> crate::ResultType<bool> {
@@ -1483,6 +1491,18 @@ impl Config {
             k,
         )
         .unwrap_or_default()
+    }
+
+    /// One option read straight from the configuration file, past this process' cache.
+    ///
+    /// `CONFIG2` is loaded once per process, so a long-lived process (`--server`, a
+    /// stealth watchdog) never sees an option another process wrote. A watchdog has to
+    /// notice `--stealth guard off` inside its own beat, hence this read; it goes through
+    /// the same overwrite/defaults precedence as [`Self::get_option()`], but re-reads the
+    /// file and writes nothing back.
+    pub fn get_option_from_file(k: &str) -> String {
+        let options = Config::load_::<Config2>("2").options;
+        get_or(&OVERWRITE_SETTINGS, &options, &DEFAULT_SETTINGS, k).unwrap_or_default()
     }
 
     pub fn get_bool_option(k: &str) -> bool {
@@ -2585,9 +2605,7 @@ impl UserDefaultConfig {
             keys::OPTION_VIEW_STYLE => self.get_string(key, "adaptive", vec!["original"]),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             keys::OPTION_VIEW_STYLE => self.get_string(key, "original", vec!["adaptive"]),
-            keys::OPTION_KEYBOARD_MODE => {
-                self.get_string(key, "map", vec!["legacy", "translate"])
-            }
+            keys::OPTION_KEYBOARD_MODE => self.get_string(key, "map", vec!["legacy", "translate"]),
             keys::OPTION_SCROLL_STYLE => {
                 self.get_string(key, "scrollauto", vec!["scrolledge", "scrollbar"])
             }
