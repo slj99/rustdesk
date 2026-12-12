@@ -168,19 +168,29 @@ def check_scrub() -> int:
     spec = importlib.util.spec_from_file_location("av_scrub", os.path.join(HERE, "av-scrub.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
-    pairs = m.pairs(os.path.dirname(HERE))
+    tree = os.path.dirname(HERE)
+    pairs = m.pairs(tree)
     bad = 0
     for old, new in pairs:
         if len(old) != len(new):
             print("FAIL  av-scrub rule changes length: %r -> %r" % (old, new))
             bad += 1
+    # The build-root rules come from the tree we are testing (stealth/build-flags.py derives
+    # them from its own location), so the path samples have to be built from *this* tree's
+    # absolute path. Writing one tree's path into them made this check pass in the tree it was
+    # written in and fail in the other working copy (`E:\work\rustdesk-hard` has no rule for
+    # `E:\work\rustdesk\...`, so the drive anchor survived, and the brand rule alone turned
+    # the sample into `E:\work\hostcore-hard`, which build-path-ws still matches).
+    root_bs = os.path.abspath(tree).replace("/", "\\").encode()
+    root_fs = os.path.abspath(tree).replace("\\", "/").encode()
     samples = [
-        b'E:\\work\\rustdesk\\flutter\\windows\\flutter\\ephemeral\\.plugin_symlinks'
+        root_bs + b'\\flutter\\windows\\flutter\\ephemeral\\.plugin_symlinks'
         b'\\flutter_gpu_texture_renderer\\windows\\texture_renderer_plugin.cc',
         b'C:\\Users\\kingtous\\Desktop\\mouse.png',
-        b'file:///E:/work/rustdesk/flutter/.dart_tool/flutter_build/dart_plugin_registrant.dart',
+        b'file:///' + root_fs + b'/flutter/.dart_tool/flutter_build/dart_plugin_registrant.dart',
         b'"hintText: 21118"',
         b'then reinstall RustDesk with the cert option',
+        # the CI forms are tree independent: `/home/runner/...` is its own rule (POSIX_DIRS)
         b'/home/runner/work/rustdesk/rustdesk/flutter/build/windows/x64/runner/Release',
         # the android form: the `cc` crate's compile line for C it built itself, which
         # --remap-path-prefix never saw. Measured 2026-12-13 in the staged libhostcore.so
@@ -192,7 +202,7 @@ def check_scrub() -> int:
     m._PAIRS_CACHE = pairs
     # the pattern table comes from build/av-gate.ps1; without it the loop below would
     # compare nothing and pass vacuously
-    gpats = m.gate_patterns(os.path.dirname(HERE))
+    gpats = m.gate_patterns(tree)
     if not gpats:
         print("FAIL  av-scrub.gate_patterns() found no build/av-gate.ps1")
         bad += 1
@@ -228,20 +238,29 @@ def check_zip_mode() -> int:
     spec = importlib.util.spec_from_file_location("av_scrub2", os.path.join(HERE, "av-scrub.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
-    pairs = m.pairs(os.path.dirname(HERE))
+    tree = os.path.dirname(HERE)
+    pairs = m.pairs(tree)
     pairs.sort(key=lambda p: -len(p[0]))
     m._PAIRS_CACHE = pairs
 
     bad = 0
     d = tempfile.mkdtemp(prefix="av-scrub-zip-")
     path = os.path.join(d, "test.apk")
-    dirty = b'set your rustdesk server to E:/work/rustdesk and port 21118'
+    # tree relative for the same reason as check_scrub()'s samples, and this entry is also
+    # re-scanned with the gate's patterns: the brand rule alone would turn the path into
+    # `E:/work/hostcore-<something>`, which still matches build-path-ws (the drive anchor is
+    # what has to go, and only the build-root rule removes it)
+    root_fs = os.path.abspath(tree).replace("\\", "/").encode()
+    dirty = b'set your rustdesk server to ' + root_fs + b' and port 21118'
     clean = b'a library that carries no brand word at all'
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("lib/arm64-v8a/libapp.so", dirty)
         z.writestr("classes.dex", clean)
         z.writestr("META-INF/MANIFEST.MF", b'Manifest-Version: 1.0\r\n')
-    total, left = m.scrub_zip(path, True, False, os.path.dirname(HERE))
+    total, leftover = m.scrub_zip(path, True, True, tree)
+    if leftover:
+        print("FAIL  av-scrub --zip left %d gate match(es) in the archive" % leftover)
+        bad += 1
     if total == 0:
         print("FAIL  av-scrub --zip changed nothing inside the archive")
         bad += 1
