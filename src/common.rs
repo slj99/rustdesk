@@ -2934,9 +2934,19 @@ pub async fn test_ipv6() -> Option<tokio::task::JoinHandle<()>> {
     });
     */
 
-    Some(tokio::spawn(async {
+    // The build's STUN list can be empty: a build that dials no public STUN server has no public
+    // endpoint to probe from, and the local bind test above is then the only ipv6 probe it can
+    // make. `select_ok` panics on an empty iterator, and this profile aborts the process on panic,
+    // so asking it with nothing to ask would be a crash, not a no-op.
+    let stuns = hostbase::webrtc::WebRTCStream::default_stun_servers();
+    if stuns.is_empty() {
+        log::debug!("No STUN server named by this build, skipping the IPv6 STUN probe");
+        return None;
+    }
+
+    Some(tokio::spawn(async move {
         use hostbase::futures::future::{select_ok, FutureExt};
-        let tests = hostbase::webrtc::WebRTCStream::default_stun_servers()
+        let tests = stuns
             .into_iter()
             .map(|stun| stun_ipv6_test(stun).boxed())
             .collect::<Vec<_>>();
