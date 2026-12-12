@@ -220,6 +220,10 @@ SKIP_NAMES = ("Cargo.lock", "pubspec.lock")
 PROTECTED = ("build/av-gate.ps1", "build/strings-scan.ps1", "build/av-scan.ps1",
              "stealth/av-rename.py", "stealth/av-strings.py",
              "stealth/av-rules-check.py", "stealth/av-archive.py",
+             # the census quotes the *upstream* spellings it is looking for (hwcodec's
+             # `RUSTDESK_HWCODEC_*` env names), and renaming those quotes would make the
+             # note describe a variable that does not exist
+             "stealth/av-gitdeps-census.py",
              "stealth/lang-brand-placeholder.py",
              "stealth/README.md", "stealth/REVIEW.md")
 CODE_EXT = (".rs", ".dart", ".kt", ".java", ".cpp", ".cc", ".c", ".h", ".hpp",
