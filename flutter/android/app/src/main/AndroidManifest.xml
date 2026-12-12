@@ -3,7 +3,7 @@
     Identity comes from the build: `${appLabel}`, `${inputLabel}` and
     `${uniLinkScheme}` are `app/build.gradle` manifest placeholders, and
     `${applicationId}` is gradle's own. Nothing here spells the product name, and
-    the `package=` attribute is gone with it -- the AGP namespace in
+    the `package=` attribute is gone with it, the AGP namespace in
     `app/build.gradle` is what the relative `.MainService` names resolve against.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
