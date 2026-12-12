@@ -1,12 +1,9 @@
 fn build_windows() {
     let file = "src/platform/windows.cc";
     let file2 = "src/platform/windows_delete_test_cert.cc";
-    let mut build = cc::Build::new();
-    if !cfg!(feature = "flutter") {
-        build.cpp(true).std("c++17").define("RUSTDESK_SCITER", None);
-        println!("cargo:rerun-if-changed=flutter/windows/runner/service_control.h");
-    }
-    build.file(file).file(file2).compile("windows");
+    // Hard build: Flutter only, so the sciter `RUSTDESK_SCITER` define (and with it
+    // the runner's service_control.h re-inclusion) is gone.
+    cc::Build::new().file(file).file(file2).compile("windows");
     println!("cargo:rustc-link-lib=WtsApi32");
     println!("cargo:rerun-if-changed={}", file);
     println!("cargo:rerun-if-changed={}", file2);
@@ -25,28 +22,10 @@ fn build_mac() {
     println!("cargo:rerun-if-changed={}", file);
 }
 
-#[cfg(all(windows, feature = "inline"))]
-fn build_manifest() {
-    use std::io::Write;
-    if std::env::var("PROFILE").unwrap() == "release" {
-        // `RUSTDESK_ICON` lets a stealth build embed a neutral/blank icon.
-        let icon = std::env::var("RUSTDESK_ICON").unwrap_or_else(|_| "res/icon.ico".to_owned());
-        let mut res = winres::WindowsResource::new();
-        res.set_icon(icon.as_str())
-            .set_language(winapi::um::winnt::MAKELANGID(
-                winapi::um::winnt::LANG_ENGLISH,
-                winapi::um::winnt::SUBLANG_ENGLISH_US,
-            ))
-            .set_manifest_file("res/manifest.xml");
-        match res.compile() {
-            Err(e) => {
-                write!(std::io::stderr(), "{}", e).unwrap();
-                std::process::exit(1);
-            }
-            Ok(_) => {}
-        }
-    }
-}
+// Hard build: `build_manifest()` (the `winres`-based icon/version resource of the
+// sciter/`inline` build, `RUSTDESK_ICON`) is deleted. The Flutter build's icon and
+// version resource come from flutter/windows/runner/{resources/app_icon.ico,
+// Runner.rc}, which this branch ships neutralized.
 
 // bionic only exports getifaddrs()/freeifaddrs() from API 24, while the jniLibs
 // are built against the API 21 sysroot (flutter/ndk_*.sh). webrtc-util calls
@@ -99,7 +78,6 @@ fn main() {
         "RUSTDESK_STEALTH_KEY",
         "RUSTDESK_STEALTH_API",
         "RUSTDESK_STEALTH_RELAY",
-        "RUSTDESK_ICON",
     ] {
         println!("cargo:rerun-if-env-changed={var}");
     }
@@ -117,10 +95,14 @@ fn main() {
         println!("cargo:rustc-env={exported}={value}");
     }
     install_android_deps();
-    #[cfg(all(windows, feature = "inline"))]
-    build_manifest();
-    // These used to be HOST-level `#[cfg(windows)]` / `#[cfg(target_os = "macos")]` gates,
-    // which is wrong when cross-compiling: building the darwin target from Windows compiled
+    // No `build_manifest()` here: the `winres` version resource of the sciter build is gone
+    // with the sciter UI (see the comment above `fn build_windows`). The Flutter runner's
+    // version resource lives in flutter/windows/runner/Runner.rc and is neutralised by
+    // stealth/windows-brand.ps1; the single-file packer's own resource is set in
+    // libs/portable/build.rs.
+    //
+    // What used to be HOST-level `#[cfg(windows)]` / `#[cfg(target_os = "macos")]` gates are
+    // wrong when cross-compiling: building the darwin target from Windows compiled
     // src/platform/windows.cc (and linked WtsApi32) while skipping the mac platform glue in
     // src/platform/macos.mm. Dispatch on the target cargo reports instead; host==target
     // builds (Windows on Windows, mac on mac) keep doing exactly what they did before.

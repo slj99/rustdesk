@@ -8,9 +8,6 @@ use base::config::keys;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use base::platform::register_breakdown_handler;
 use hbb_common::{config, log};
-#[cfg(windows)]
-use tauri_winrt_notification::{Duration, Sound, Toast};
-
 #[macro_export]
 macro_rules! my_println{
     ($($arg:tt)*) => {
@@ -111,25 +108,9 @@ pub fn core_main() -> Option<CoreMainAction> {
         }
         i += 1;
     }
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    if args.is_empty() {
-        #[cfg(target_os = "linux")]
-        let should_check_start_tray = crate::check_process("--server", false);
-        // We can use `crate::check_process("--server", false)` on Windows.
-        // Because `--server` process is the System user's process. We can't get the arguments in `check_process()`.
-        // We can assume that self service running means the server is also running on Windows.
-        #[cfg(target_os = "windows")]
-        let should_check_start_tray = crate::platform::is_self_service_running()
-            && crate::platform::is_cur_exe_the_installed();
-        if should_check_start_tray && !crate::check_process("--tray", true) {
-            // Stealth: no tray icon at all, do not even start the tray process.
-            if !crate::stealth::is_stealth() {
-                #[cfg(target_os = "linux")]
-                hbb_common::allow_err!(crate::platform::check_autostart_config());
-                hbb_common::allow_err!(crate::run_me(vec!["--tray"]));
-            }
-        }
-    }
+    // Hard build: the upstream "no arguments -> make sure a `--tray` process runs"
+    // block is deleted together with the tray module (the stealth launcher's
+    // `ensure_background()` below is the only background starter).
     #[cfg(not(debug_assertions))]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     register_breakdown_handler(breakdown_callback);
@@ -314,13 +295,9 @@ pub fn core_main() -> Option<CoreMainAction> {
                         }
                     },
                 };
-                Toast::new(Toast::POWERSHELL_APP_ID)
-                    .title(&config::APP_NAME.read().unwrap())
-                    .text1(&translate(text))
-                    .sound(Some(Sound::Default))
-                    .duration(Duration::Short)
-                    .show()
-                    .ok();
+                // Hard build: no branded desktop toast at all (the
+                // `tauri-winrt-notification` dependency is gone).
+                log::info!("update result: {text}");
                 return None;
             } else if args[0] == "--after-install" {
                 if let Err(err) = platform::run_after_install() {
@@ -346,16 +323,8 @@ pub fn core_main() -> Option<CoreMainAction> {
                         translate("Installation failed!".to_string())
                     }
                 };
-                // Stealth: no branded toast on the desktop.
-                if !crate::stealth::is_stealth() {
-                    Toast::new(Toast::POWERSHELL_APP_ID)
-                        .title(&config::APP_NAME.read().unwrap())
-                        .text1(&text)
-                        .sound(Some(Sound::Default))
-                        .duration(Duration::Short)
-                        .show()
-                        .ok();
-                }
+                // Hard build: no branded desktop toast on the desktop.
+                log::info!("silent install result: {text}");
                 return None;
             } else if args[0] == "--uninstall-cert" {
                 #[cfg(windows)]
@@ -420,11 +389,12 @@ pub fn core_main() -> Option<CoreMainAction> {
                 return None;
             }
         } else if args[0] == "--tray" {
-            if crate::stealth::is_stealth() {
-                log::info!("stealth: tray requested, no icon is created");
-            } else if !crate::check_process("--tray", true) {
-                crate::tray::start_tray();
-            }
+            // Hard build: the `tray` module is physically deleted. The argument
+            // stays as a no-op because the platform layer still spawns
+            // `<app> --tray` in a few places (src/platform/windows.rs
+            // `run_after_run_cmds`, the linux/mac autostart paths); that process
+            // now just logs and exits instead of creating an icon.
+            log::info!("hard build: no tray, `--tray` is a no-op");
             return None;
         } else if args[0] == "--stealth" {
             let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
@@ -469,13 +439,9 @@ pub fn core_main() -> Option<CoreMainAction> {
             crate::stealth::ensure_guard();
             #[cfg(target_os = "linux")]
             {
+                // Hard build: this only removes a stale `~/.config/autostart`
+                // desktop file; no tray process is started.
                 hbb_common::allow_err!(crate::platform::check_autostart_config());
-                std::process::Command::new("pkill")
-                    .arg("-f")
-                    .arg(&format!("{} --tray", crate::get_app_name().to_lowercase()))
-                    .status()
-                    .ok();
-                hbb_common::allow_err!(crate::run_me(vec!["--tray"]));
             }
             #[cfg(windows)]
             crate::privacy_mode::restore_reg_connectivity(true, false);
@@ -485,10 +451,9 @@ pub fn core_main() -> Option<CoreMainAction> {
             }
             #[cfg(target_os = "macos")]
             {
-                let handler = std::thread::spawn(move || crate::start_server(true, false));
-                crate::tray::start_tray();
-                // prevent server exit when encountering errors from tray
-                hbb_common::allow_err!(handler.join());
+                // Hard build: no tray to keep the main thread busy, so the server
+                // runs here directly.
+                crate::start_server(true, false);
             }
             return None;
         } else if args[0] == "--import-config" {
@@ -798,14 +763,10 @@ pub fn core_main() -> Option<CoreMainAction> {
                 return None;
             }
         } else if args[0] == "--whiteboard" {
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            {
-                if crate::stealth::is_stealth() && !crate::stealth::allow_client() {
-                    log::info!("stealth: whiteboard requested, no window is created");
-                } else {
-                    crate::whiteboard::run();
-                }
-            }
+            // Hard build: the `whiteboard` module (peer-cursor / annotation
+            // overlay window) is physically deleted; the argument is kept as a
+            // no-op so an older spawner can never fall through into "start UI".
+            log::info!("hard build: no whiteboard, `--whiteboard` is a no-op");
             return None;
         } else if args[0] == "-gtk-sudo" {
             // rustdesk service kill `rustdesk --` processes

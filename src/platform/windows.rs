@@ -4067,25 +4067,10 @@ fn native_after_install_commands(
     ))
 }
 
-#[cfg(not(feature = "flutter"))]
-pub fn handle_service_control() -> Option<std::process::ExitCode> {
-    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--service-control")) {
-        return None;
-    }
-    extern "C" {
-        fn run_service_control() -> u32;
-    }
-    let error = unsafe { run_service_control() };
-    Some(if error == ERROR_SUCCESS {
-        std::process::ExitCode::SUCCESS
-    } else {
-        eprintln!(
-            "RustDesk service control failed: {}",
-            std::io::Error::from_raw_os_error(error as i32)
-        );
-        std::process::ExitCode::FAILURE
-    })
-}
+// Hard build: `handle_service_control()` (the non-Flutter `--service-control`
+// entry, which linked against the sciter-only `run_service_control()` in
+// src/platform/windows.cc) is deleted; the Flutter runner's C++ side owns
+// `--service-control` (flutter/windows/runner/service_control.h:159).
 
 fn service_control_command(operation: &str, exe: &str, installed_now: bool) -> ResultType<String> {
     let app_name = crate::get_app_name();

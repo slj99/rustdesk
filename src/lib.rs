@@ -23,12 +23,6 @@ pub use self::rendezvous_mediator::*;
 pub mod common;
 #[cfg(not(any(target_os = "ios")))]
 pub mod ipc;
-#[cfg(not(any(
-    target_os = "android",
-    target_os = "ios",
-    feature = "flutter"
-)))]
-pub mod ui;
 pub(crate) mod update_metadata;
 pub(crate) mod update_hash;
 #[cfg(target_os = "macos")]
@@ -54,11 +48,9 @@ mod lang;
 mod port_forward;
 mod port_forward_mux;
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod tray;
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod whiteboard;
+// Hard-deleted in this branch: `tray` (no tray icon / macOS menu bar item at all)
+// and `whiteboard` (the peer-cursor / annotation overlay window on the controlled
+// side). Both are pure on-screen surfaces; see stealth/README-HARD.md.
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod updater;
