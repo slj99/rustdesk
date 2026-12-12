@@ -679,25 +679,6 @@ stealth\build-macos-cross.ps1 -Tree E:\work\rustdesk-hard -Arch arm64 -Only buil
 toml 同一张表里重复键取后者 ⇒ 解析出来不是哨兵，`clear_sentinel_options()` 正确地没动手，检查 FAIL 跟代码无关。
 修后 soft / hard 都是 **23/23**。
 
-### 6.7 本机回路会话（两个 exe 在同一台机器上互连）的三条硬限制
-
-被测的是被控端，控制端也得起一个进程；同一台机器上跑两个包有三条限制，踩之前先看：
-
-1. **同一身份不能自己连自己，跨变体（soft ↔ hard）也一样**。两个包只要身份相同（`RUSTDESK_STEALTH_APP_NAME` 都是 `DeskRelay`），就共用 `%APPDATA%\DeskRelay`、同一组端口、同名命名管道 `\\.\pipe\DeskRelay\query`。控制端连过去时会摸到被控端那个同名管道，而上游 IPC 信任校验是按**可执行文件路径**认人的 ⇒ 日志刷
-   `Rejected untrusted Windows IPC server at '\\.\pipe\DeskRelay\query': Peer executable path mismatch … peer_exe='…\stealth-hard.exe', current_exe='…\stealth-soft.exe'`
-   （`src/ipc/windows.rs:100`、`src/ipc/auth.rs:676`），两边还要抢同一块桌面。⇒ **同身份同时只能有一个变体在跑**；回路会话必须用**两个身份**：
-   `build\test-green-direct.ps1 -App <被控端身份> -ClientApp <控制端身份> -ServerExe <…> -ClientExe <…>`
-   （`-ClientApp` 就是为这个加的）。本机现成的第二身份包 = 软树另烘的 `build\out\peer-relaypeer\rustdesk.exe`（身份 `RelayPeer`，配置目录 `%APPDATA%\RelayPeer`，§1.1 第三条实测用的也是它）。
-2. **Windows 会话锁屏时采集必然失败**（与变体无关）：`LogonUI` 在跑 ⇒ DXGI `DuplicateOutput1` 返回 `0x80070005`，GDI 回落的 `BitBlt` 也返回 0（`libs/scrap/src/dxgi/gdi.rs:104`）⇒
-   `WARN [libs\scrap\src\dxgi\mod.rs:223] HDR DuplicateOutput1 failed: hr=0x80070005` + `ERROR [src\server\service.rs:308] Error of monitor0 service: Failed to copy screen to Windows buffer`。
-   锁屏状态下最多只能证到「连接被接受 + 起 `--cm` + `new video service: monitor0` + `new encoder: AOM(2560x1600)`」；要看到首帧/画面，console 会话必须保持解锁（17:37 那次中继实测就是这么拿到 `Received first video frame` 的）。
-3. **包装脚本不能用 `Start-Process -Wait -RedirectStandard*`**：`-Wait` 等的是重定向管道到 EOF，继承了句柄的孙进程会把这一阶段吊住 —— 本轮真凶是 MSVC 的 `vctip.exe`（cl 的 telemetry helper，编译结束后还活几分钟），现象是「pack 阶段像卡死了 10 分钟」。走 `cmd /c "… > log 2>&1"`（§6.3 的 `Run-Step` 早就是这么写的，本轮把 hard 的 run 脚本也改成这个）。
-
-`build\test-guard.ps1` 的哨兵判定也修了一条**测试自己留脏**的假失败：种 `key = 'none'` 之前先把 `[options]` 里
-`key|custom-rendezvous-server|api-server|relay-server` 四行删掉。之前中继实测留下的真 `key = 'jNs6…'` 在插入行的**后面**，
-toml 同一张表里重复键取后者 ⇒ 解析出来不是哨兵，`clear_sentinel_options()` 正确地没动手，检查 FAIL 跟代码无关。
-修后 soft / hard 都是 **23/23**。
-
 ## 7. 注意 / 遗留
 
 1. **无头 CM ⇒ 只能密码连接**：没有「点接受」的 UI。`authorize` 已把 `approve-mode` 锁成 `password`；若手动改回 `click`/`both`，连接会卡在等待接受（这是已知限制，不是 bug）。
