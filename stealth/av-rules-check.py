@@ -86,6 +86,13 @@ CASES = [
     ("libs/virtual_display/dylib/src/win10/IddController.c",
      "Please try: Reinstall RustDesk with the cert option.",
      "Reinstall the app with the cert option", "RustDesk"),
+    # the long form of that hint, which is the one that actually ships: measured on
+    # 2026-12-12 inside dylib_virtual_display.dll, after the rule above had already
+    # rewritten the short form
+    ("libs/virtual_display/dylib/src/win10/IddController.c",
+     '2. Uninstall "HostcoreIddDriver Device" in device manager, then reinstall '
+     'RustDesk with the cert option.',
+     "then reinstall the app with the cert option", "RustDesk"),
 
     # --- dart: a bare quoted domain must not become four quote characters, which dart
     #     reads as the start of a multi-line string (a syntax error, not a rename)
@@ -143,7 +150,55 @@ def main() -> int:
         else:
             print("ok    %-46s %s" % (rel, out.strip()[:72]))
     print("cases = %d, failures = %d" % (len(CASES), bad))
-    return 1 if bad else 0
+    return 1 if bad or check_scrub() else 0
+
+
+def check_scrub() -> int:
+    """stealth/av-scrub.py: length preserving, and the gate's patterns find nothing after.
+
+    The scrubber rewrites bytes *inside built binaries*, so a rule that changes the
+    length or whose result still matches build/av-gate.ps1 is not a cosmetic bug: the
+    first corrupts the file, the second means the gate still fails after scrubbing.
+    The samples are the real shapes measured in the 2026-12-12 windows bundle - a
+    plugin's compile line, an upstream author's home, the dart snapshot's source URI,
+    a dart `hintText`, and the CI forms of the same paths.
+    """
+    spec = importlib.util.spec_from_file_location("av_scrub", os.path.join(HERE, "av-scrub.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    pairs = m.pairs(os.path.dirname(HERE))
+    bad = 0
+    for old, new in pairs:
+        if len(old) != len(new):
+            print("FAIL  av-scrub rule changes length: %r -> %r" % (old, new))
+            bad += 1
+    samples = [
+        b'E:\\work\\rustdesk\\flutter\\windows\\flutter\\ephemeral\\.plugin_symlinks'
+        b'\\flutter_gpu_texture_renderer\\windows\\texture_renderer_plugin.cc',
+        b'C:\\Users\\kingtous\\Desktop\\mouse.png',
+        b'file:///E:/work/rustdesk/flutter/.dart_tool/flutter_build/dart_plugin_registrant.dart',
+        b'"hintText: 21118"',
+        b'then reinstall RustDesk with the cert option',
+        b'/home/runner/work/rustdesk/rustdesk/flutter/build/windows/x64/runner/Release',
+    ]
+    m._PAIRS_CACHE = pairs
+    for s in samples:
+        out, _hits = m.scrub(s)
+        if len(out) != len(s):
+            print("FAIL  av-scrub changed the length of %r" % s[:60])
+            bad += 1
+        # only ask about the patterns that matched *before*, since a single sample
+        # cannot satisfy the whole table anyway (and vcpkg/.cargo paths in archives are
+        # stealth/av-archive.py's job, not this one's)
+        for name, pat in m.gate_patterns().items():
+            if re.search(pat, s.decode("latin-1"), re.IGNORECASE) and \
+                    re.search(pat, out.decode("latin-1"), re.IGNORECASE):
+                print("FAIL  av-scrub left %s in %r" % (name, s[:60]))
+                bad += 1
+    if bad == 0:
+        print("ok    %-46s %d pairs, %d samples clean"
+              % ("stealth/av-scrub.py", len(pairs), len(samples)))
+    return bad
 
 
 if __name__ == "__main__":

@@ -103,6 +103,22 @@ flutter build windows --release
 if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed" }
 
 $out = Join-Path $root 'flutter\build\windows\x64\runner\Release'
+
+# A flutter plugin compiled from a git checkout, and the dart AOT snapshot, carry their
+# own compile-time paths and string literals: `E:\...\flutter\windows\flutter\
+# ephemeral\...`, an upstream author's `C:\Users\kingtous\...`, the dart source URI of
+# the generated plugin registrant, an upstream default port. rustc's
+# `--remap-path-prefix` cannot reach any of those (different compiler), so this
+# rewrites them inside the built bundle: same byte length, idempotent.
+# See stealth/av-scrub.py for why a length-preserving patch of a binary is safe.
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& $py (Join-Path $PSScriptRoot 'av-scrub.py') --apply --check --dir $out --tree $root 2>&1 |
+    ForEach-Object { Write-Host "  scrub   | $_" }
+$scrubCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($scrubCode -ne 0) { throw "av-scrub failed (exit $scrubCode)" }
+
 Write-Host ""
 Write-Host "built: $out"
 Write-Host "one-time authorization (elevated):  $out\hostcore.exe --silent-install"

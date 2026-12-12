@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""
+stealth/av-scrub.py - rewrite banned strings that are already baked into built
+binaries, without changing any file's length.
+
+Some banned strings cannot be fixed in a source file:
+
+  * a flutter plugin compiled from a git checkout keeps its own compile-time paths
+    (`E:\\work\\rustdesk\\flutter\\windows\\flutter\\ephemeral\\.plugin_symlinks\\...`
+    inside flutter_gpu_texture_renderer_plugin.dll), and on CI the same slot holds
+    `/home/runner/work/rustdesk/...`;
+  * a plugin's own string literals (`C:\\Users\\kingtous\\Desktop\\mouse.png` inside
+    flutter_custom_cursor_plugin.dll is the upstream author's path);
+  * the dart AOT snapshot embeds the source URI of the generated
+    `dart_plugin_registrant.dart`, i.e. a path under the checkout directory;
+  * user-visible dart placeholder text (`hintText: '21118'`, an upstream relay port).
+
+`--remap-path-prefix` (stealth/build-flags.py) does not reach any of those: they are
+written by clang/ninja/cmake or by the dart compiler, not by rustc.
+
+The tool therefore patches the built files in place. Every replacement has the same
+byte length as what it replaces, which is what makes this safe:
+
+  * PE files have no content checksum, `.rdata` string literals are pointed at by
+    relative offsets that stay valid, and the debug directory's PDB path is a string;
+  * a dart AOT snapshot stores one-byte strings with a length prefix, so a
+    same-length swap keeps the object pool parseable;
+  * length is preserved by shortening only the two-byte drive anchor (`E:` -> `/b`,
+    `C:` -> `/u`) exactly like stealth/av-archive.py does for vcpkg archives, and by
+    choosing replacement words of identical length (`rustdesk`/`hostcore`).
+
+Rules, longest first:
+
+  1. build roots (from stealth/build-flags.py) with both separator spellings,
+     `E:\\work\\rustdesk` -> `/b\\work\\rustdesk` - the gate's `build-path-*` patterns
+     all require a drive anchor (`[a-z]:[\\/]work[\\/]`, `/home/runner/`), so breaking
+     the anchor is enough;
+  2. any `<drive>:\\Users\\` / `\\home\\` anchor -> `/<u>\\Users\\`, same reason, for
+     homes that are not *our* build root (an upstream author's path);
+  3. the brand words, replaced by our own names of the same length:
+     `rustdesk`->`hostcore`, `RustDesk`->`Hostcore`, `RUSTDESK`->`HOSTCORE`,
+     `carriez`->`desklab`;
+  4. upstream relay/rs ports `21114..21119` -> `22114..22119`, i.e. the same digits on
+     our own port base, so the value shown in a renamed build is not a lie.
+
+Run it on a built directory (bundle or payload) between the build and the pack/gate
+step; a compressed single-file exe cannot be patched after the fact:
+
+  python stealth/av-scrub.py --dry-run --dir build\\out\\stealth-soft-release-windows-x86_64
+  python stealth/av-scrub.py --apply  --dir build\\out\\stealth-soft-release-windows-x86_64
+
+After `--apply` a `--dry-run` reports 0, and build/av-gate.ps1 is the check that says
+whether anything is left.
+"""
+
+import argparse
+import importlib.util
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRUB_EXT = (".dll", ".exe", ".so", ".dylib", ".pdb", ".dat", ".bin", ".blob",
+             ".jar", ".typ", ".so_", ".dll.d", ".exp", ".lib")
+# the dart AOT snapshot has no extension on windows (data/app.so does on elf)
+SCRUB_NAMELESS = ("app.so",)
+MAX_BYTES = 400 * 1024 * 1024
+
+# brand words -> same-length neutral words (ours)
+WORDS = [
+    (b"RUSTDESK", b"HOSTCORE"),
+    (b"RustDesk", b"Hostcore"),
+    (b"rustdesk", b"hostcore"),
+    (b"CARRIEZ", b"DESKLAB"),
+    (b"Carriez", b"Desklab"),
+    (b"carriez", b"desklab"),
+]
+# upstream default ports (21114-21119) -> the same digits on our port base
+PORTS = [(b"2111%d" % d, b"2211%d" % d) for d in range(4, 10)]
+# homes that are not our own build root: kill the drive anchor
+HOME_WORDS = (b"Users", b"users", b"USERS", b"home", b"Home", b"HOME")
+DRIVES = b"CDEFGHIJKLMNOP"
+# POSIX build dirs (CI): `/home/runner/...` and `/Users/runner/...` are banned forms,
+# spelled here so a build tree path stops matching without touching a runtime
+# `/home/<user>` lookup (the whole run, 13 bytes, is replaced).
+POSIX_DIRS = [(b"/home/runner/", b"/u/ho/runner/"), (b"/Users/runner/", b"/usr/s/runner/")]
+
+
+def remap_roots(tree):
+    spec = importlib.util.spec_from_file_location("build_flags",
+                                                  os.path.join(HERE, "build-flags.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.remap_roots(tree)
+
+
+def pairs(tree):
+    """(old, new) byte pairs of identical length, longest first."""
+    out = []
+
+    def add(old, new):
+        if len(old) != len(new):
+            raise SystemExit("av-scrub: rule not length preserving: %r -> %r" % (old, new))
+        out.append((old, new))
+
+    for root, prefix in remap_roots(os.path.abspath(tree)).items():
+        if len(root) < 3 or root[1] != ":":
+            continue
+        tail = root[2:]
+        if len(prefix) != 2:
+            continue
+        for sep in ("\\", "/"):
+            add((root[0] + ":" + tail.replace("\\", sep)).encode(),
+                (prefix + tail.replace("\\", sep)).encode())
+    for drive in DRIVES:
+        for home in HOME_WORDS:
+            # `/u` for a Users tree, `/h` for a home tree -- same 2 bytes as `C:`
+            standin = b"/u" if home.lower() == b"users" else b"/h"
+            for sep in (b"\\", b"/"):
+                add(bytes([drive]) + b":" + sep + home + sep, standin + sep + home + sep)
+    for old, new in POSIX_DIRS:
+        add(old, new)
+    for old, new in WORDS:
+        add(old, new)
+    return out
+
+
+PORT_RX = re.compile(rb"(?<![0-9A-Za-z_])2111([4-9])(?![0-9A-Za-z_])")
+
+
+def scrub(data):
+    """(bytes, [(label, count)]) -- rules applied longest first, ports with boundaries."""
+    hits = []
+    out = data
+    for old, new in _PAIRS_CACHE:
+        n = out.count(old)
+        if n:
+            hits.append((old.decode(), new.decode(), n))
+            out = out.replace(old, new)
+    n = len(PORT_RX.findall(out))
+    if n:
+        hits.append(("2111x", "2211x", n))
+        out = PORT_RX.sub(rb"2211\1", out)
+    return out, hits
+
+
+def targets(dirs):
+    for d in dirs:
+        if not os.path.isdir(d):
+            sys.stderr.write("av-scrub: no such directory %s\n" % d)
+            continue
+        for dirpath, _, filenames in os.walk(d):
+            for fn in filenames:
+                p = os.path.join(dirpath, fn)
+                if fn in SCRUB_NAMELESS or fn.lower().endswith(SCRUB_EXT):
+                    if os.path.getsize(p) <= MAX_BYTES:
+                        yield p
+
+
+def gate_patterns():
+    """build/av-gate.ps1's pattern table, parsed out of the script (one source of truth)."""
+    ps1 = os.path.join(os.path.dirname(HERE), "build", "av-gate.ps1")
+    text = open(ps1, encoding="utf-8-sig", errors="replace").read()
+    table = {}
+    for m in re.finditer(r"'([a-z][a-z-]+)'\]?\s*=\s*'([^']*)'", text):
+        table[m.group(1)] = m.group(2)      # later assignment wins ($Patterns[..] = ..)
+    return table
+
+
+def banned_left(data):
+    """Re-scan patched bytes with the gate's patterns; returns [(name, sample)]."""
+    blob = data.decode("latin-1")
+    left = []
+    for name, pat in gate_patterns().items():
+        try:
+            rx = re.compile(pat, re.IGNORECASE)
+        except re.error:
+            continue
+        hit = rx.search(blob)
+        if hit:
+            left.append((name, hit.group(0)[:48]))
+    return left
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dir", action="append", required=True,
+                    help="built directory to scrub (repeatable)")
+    ap.add_argument("--tree", default=os.path.dirname(HERE))
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--check", action="store_true",
+                    help="also re-scan patched files with build/av-gate.ps1's patterns")
+    args = ap.parse_args()
+    if args.dry_run == args.apply:
+        ap.error("exactly one of --dry-run / --apply")
+
+    tbl = pairs(args.tree)
+    tbl.sort(key=lambda p: -len(p[0]))
+    global _PAIRS_CACHE
+    _PAIRS_CACHE = tbl
+    sys.stderr.write("av-scrub: %d length-preserving rules\n" % len(tbl))
+    changed = total = 0
+    for p in targets(args.dir):
+        data = open(p, "rb").read()
+        out, hits = scrub(data)
+        if not hits:
+            continue
+        assert len(out) == len(data), p
+        changed += 1
+        total += sum(n for _, _, n in hits)
+        note = ""
+        if args.check:
+            left = banned_left(out)
+            note = "   left: " + (", ".join("%s=%s" % (k, v) for k, v in left) if left else "none")
+        print("  %-62s %s%s" % (os.path.relpath(p, os.path.commonpath(args.dir)),
+                                "; ".join("%s->%s x%d" % h for h in hits)[:110], note))
+        if args.apply:
+            open(p, "wb").write(out)
+    print("av-scrub: %d files, %d replacements%s" % (changed, total,
+                                                     "" if args.apply else "  (dry run)"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

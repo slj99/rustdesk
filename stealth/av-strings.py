@@ -169,6 +169,13 @@ RULES = [
     (r'L"RustDesk Idd Driver"', 'L"Hostcore Idd Driver"', SRC),
     (r'Please try: Reinstall RustDesk with the cert option\.',
      'Please try: Reinstall the app with the cert option.', SRC),
+    #    the same sentence in its long form (`case 0xe0000247` in
+    #    libs/virtual_display/dylib/src/win10/IddController.c:100, the "uninstall the
+    #    device first" hint). Measured 2026-12-12: this one survived the rule above and
+    #    shipped inside dylib_virtual_display.dll, which is why the bundle gate still
+    #    had a brand-rustdesk hit there.
+    (r'then reinstall RustDesk with the cert option\.',
+     'then reinstall the app with the cert option.', SRC),
 
     # 9b. names that upstream wrote out as consts but that belong to the identity: the
     #     remote-printer package layout and the `--port-forward` usage line. They become
@@ -224,6 +231,8 @@ PROTECTED = ("build/av-gate.ps1", "build/strings-scan.ps1", "build/av-scan.ps1",
              # `RUSTDESK_HWCODEC_*` env names), and renaming those quotes would make the
              # note describe a variable that does not exist
              "stealth/av-gitdeps-census.py",
+             # same reason: this tool spells the banned words it rewrites
+             "stealth/av-scrub.py",
              "stealth/lang-brand-placeholder.py",
              "stealth/README.md", "stealth/REVIEW.md")
 CODE_EXT = (".rs", ".dart", ".kt", ".java", ".cpp", ".cc", ".c", ".h", ".hpp",
