@@ -90,6 +90,12 @@ if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 if ($SkipFlutter) { return }
 
+# A build tree configured before the project/target was renamed keeps a stale
+# `$<TARGET_FILE_DIR:old-name>` in its cache and cmake then dies at the generate
+# step. See stealth/cmake-hygiene.ps1 for why this is not visible in the sources.
+. (Join-Path $PSScriptRoot 'cmake-hygiene.ps1')
+Clear-StaleFlutterCMake -Root $root -Platform windows | Out-Null
+
 Set-Location (Join-Path $root 'flutter')
 flutter pub get
 if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed" }
