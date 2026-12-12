@@ -9,10 +9,16 @@ set(BINARY_NAME "hostcore")
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
 # Same identity field the android and ios builds use (`HOSTCORE_STEALTH_APP_ID`), so a
 # renamed build is registered on the desktop under its own id.
-if(DEFINED ENV{HOSTCORE_STEALTH_APP_ID})
+if(DEFINED ENV{HOSTCORE_STEALTH_APP_ID} AND NOT "$ENV{HOSTCORE_STEALTH_APP_ID}" STREQUAL "")
   set(APPLICATION_ID "$ENV{HOSTCORE_STEALTH_APP_ID}")
+elseif(DEFINED ENV{HOSTCORE_STEALTH_ORG} AND NOT "$ENV{HOSTCORE_STEALTH_ORG}" STREQUAL "")
+  # An empty environment variable still counts as DEFINED, and a workflow always exports the
+  # identity variables (possibly empty). Falling back to upstream's id here would bake
+  # `com.carriez...` into the runner exe as a rodata string (`add_definitions(-DAPPLICATION_ID=...)`
+  # below), which is exactly what the artifact gate looks for.
+  set(APPLICATION_ID "$ENV{HOSTCORE_STEALTH_ORG}")
 else()
-  set(APPLICATION_ID "com.carriez.rustdesk")
+  set(APPLICATION_ID "com.desklab.hostcore")
 endif()
 
 # Explicitly opt into modern CMake behaviors to avoid warnings with recent
