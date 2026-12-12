@@ -333,7 +333,7 @@ git diff --binary --output=../patches/rustdesk-stealth-hard.patch $base refs/hea
    git write-tree
    ```
    `--binary` 在 `git am` 上是 no-op（git 会警告 "will be removed"），留着只为与 `format-patch --binary` 口径一致。
-   2026-12-12 实测：`0001`（166 个条目）⇒ `write-tree` 与 soft 分支树一致；再打 `0002`（245 个条目）⇒ 与 hard 分支树一致，两个都是 `True`，一字不差。
+   2026-12-12 实测（vendoring + PE 版本资源那一轮之后）：`0001` 打完 `write-tree` 与 soft 分支树一致；再打 `0002` 与 hard 分支树一致，两个都是 `True`，一字不差。逐文件条目数与字节数随分支头变，只对 `git apply --numstat --binary` 的条目总数做个 sanity（那一轮：0001 = 168 条、0002 = 247 条）。
 3. **硬版那条腿带上 submodule**：`0002` 里含「`.gitmodules` 加回 + `libs/hbb_common` 退回 gitlink `4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae`」，即**硬版的 `hbb_common` 仍是上游 submodule** —— 本轮 `hbb_common` 的改动（中继/公钥/端口/docs/`ver-type`、`get_option_from_file()`）只进了软版。硬版要吃到同一批改动，得单独一轮把 vendored 目录同步进 `stealth-hard`（届时 0002 里不再出现 gitlink 倒退）。
 
 四枚 patch 随分支头重生成，放在 `E:\work\`（不入 git），逐文件大小 + sha256 见同目录 `sha256sums.txt`。
