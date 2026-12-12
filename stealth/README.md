@@ -486,6 +486,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build\local-verify.ps1 -Run 
     D:\vcpkg\vcpkg.exe install --triplet x64-windows-static --x-install-root=D:\vcpkg\installed
     ```
     无 binary cache 时 `aom` 2 min、`ffmpeg` 源码编译 15 min 级（下载有 `D:\vcpkg\downloads` 缓存，构建没有）⇒ 修一次约 20-40 min，期间 cargo / android 腿别并行（同一个 `target\` 和同一个 buildtrees 目录）。
+    2026-12-13 又撞第三次（android 腿 prune ⇒ soft 重编死在 `libs/scrap/build.rs:161` / `'vpx/vp8.h' file not found`），修复只花 **8 s**（`build\run-vcpkg-static-repair-20261213.ps1`）：`D:\vcpkg\packages\` 和 binary cache 都还在，22 个包全是 `Installing N/22 …` 直接落回 `installed\` ⇒ 「20-40 min」只在**冷缓存**成立，别照着它安排时间。修完照例重跑 `stealth\av-archive.py`（`stealth\build-windows.ps1` 自己会调）。
 
 本机实测（release / soft）：`cargo build --lib --features flutter,stealth` 冷编 6m57s、`dylib_virtual_display` 1m46s、`flutter build windows --release` 124s；产物 `build\out\stealth-soft-release-windows-x86_64` = 15 个顶层文件 / 91 个文件 / 73.9 MB，与 CI 的 windows 包（15 / 91 / 75.6 MB）逐项对齐，差的 1.7 MB 就是 `hwcodec`/`vram`。包内品牌图（`icon.svg` 85 B、`scam.png` 133 B）已空白；直接跑包里的 `hostcore.exe --stealth status`：
 
@@ -700,8 +701,12 @@ toml 同一张表里重复键取后者 ⇒ 解析出来不是哨兵，`clear_sen
     # 装好的目录 / 单文件解包目录（payload）
     build\av-gate.ps1 -Path <bundle 或 payload 目录> -Strict `
         -Expect @('hostcore','HOSTCORE_','hostbase','hostcore_app')
-    # 单文件外层（payload 是 brotli，外面只看得到 packer 自己的串）
-    build\av-gate.ps1 -Path <单文件 exe> -Strict -Expect @('hostcore')
+    # 单文件外层：payload 是 include_bytes! 烘进 section 的 brotli 字节（不是 PE overlay），
+    # 给它 -PayloadBin <树>\libs\portable\data.bin，闸按 blob 自己的头尾 4096 B 在 exe 里定位
+    # 那一段并跳过（压缩字节会假命中：实测 1 处 `hBb_` 撞 brand-hbb）；blob 的字节本来就由
+    # payload 目录那一跑覆盖。定位不到就退回扫整档，并把这件事说出来。
+    build\av-gate.ps1 -Path <单文件 exe> -Strict -Expect @('hostcore') `
+        -PayloadBin <树>\libs\portable\data.bin
     # apk（native 库不解压存储，所以 .so 条目真能被扫到）
     build\av-gate.ps1 -Path <apk> -Strict `
         -Expect @('hostcore','HOSTCORE_','libhostcore','hostbase','hostcore_app')
@@ -717,15 +722,19 @@ toml 同一张表里重复键取后者 ⇒ 解析出来不是哨兵，`clear_sen
     build\av-scan.ps1 -Path <单文件 exe>,<bundle 目录> -Tag <标签>        # 本机 Defender MpCmdRun
     ```
 
-    `-Expect` 走数组要当心：`-File script.ps1 -Expect a,b,c` 在 PowerShell 里会变成**一个**字符串，数组只能在脚本内部传或用 `-Command`。`av-scan` 对每个目标单独起一次 `MpCmdRun`（它一次只吃一个 `-File`，多给就 `Bad Command line - Option already specified File`，hr `0x80070667` ⇒ 引擎根本没跑，别把这种 UNKNOWN 当干净）；三个目标都回 `found no threats` 才写 `VERDICT: CLEAN`，部分没解析出来写 `PARTIAL` 并 `exit 2`。
+    `-Expect` 走数组要当心：`-File script.ps1 -Expect a,b,c` 在 PowerShell 里会变成**一个**字符串，数组只能在脚本内部传或用 `-Command`；在 runner 里调闸用 **hashtable splat**（`$sp = @{Path=…; Strict=$true; Expect=$expect }; & av-gate.ps1 @sp`），**数组 splat 会把 `Expect` 列表的第 2..n 个元素当位置参数**塞给别的参数（实测 `-Samples` 收到一个路径 ⇒ 参数绑定异常、闸什么都没扫还 `exit 0`）。`av-scan` 对每个目标单独起一次 `MpCmdRun`（它一次只吃一个 `-File`，多给就 `Bad Command line - Option already specified File`，hr `0x80070667` ⇒ 引擎根本没跑，别把这种 UNKNOWN 当干净）；三个目标都回 `found no threats` 才写 `VERDICT: CLEAN`，部分没解析出来写 `PARTIAL` 并 `exit 2`。
 
     `av-gate` 的 pattern 表就是我们认为的检测面（品牌词、`hbb`/`carriez`、上游中继域名与 `rs-xx`、STUN 列表、`nip.io`、上游四连端口、`RustDesk Remote Desktop`、packer 条目名、dart 包名、`hbb.` 生成符号…），`-Strict` 下**任一 pattern 命中即 exit 1**；`-Expect` 反过来要求改名后的名字**必须存在**，否则「闸过了」可能只是因为产物是空的。压缩过的单文件 exe 要**连 bundle 解包目录一起扫**（payload 是 brotli，只扫外层只得到偶然命中）。`av-scan` 只证明「本机这一个引擎不报」，别的引擎得线下送扫。
+
+    闸的另外两条口径（2026-12-13 加）：
+    - **产物的名字本身也是特征** ⇒ 闸把「相对扫描根的相对路径」（目录形态）与「档案条目名」（apk/zip）各当一个 blob 去扫；根路径自己不算（那是本机 checkout，不随产物走）。所以 `rustdesk.exe` / `librustdesk.so` 这种名字会单独算命中，不用再等字节里的字符串。
+    - `-Expect`（改名有没有落地的正向检查）扫**整档**，含被跳过的 payload blob；banned-pattern 普查才跳过 blob。两者口径不同不是矛盾：blob 是压缩的，压缩字节里的假品牌串不能算命中，但「改名后的条目名在不在里面」正是我们要证的。
 
     已知残余（都有理由，别当漏改）：
     - 函数名 `is_rustdesk()` / `is_rustdesk_virtual_display()` / `try_kill_rustdesk_main_window_process()` / `DeleteRustDeskTestCertsW()`：release 产物里不留符号名，改它们只放大 diff。
     - 第三方 git 依赖源码里的品牌拼写（实测 78 处：`hwcodec` 的 `RUSTDESK_HWCODEC_*` 环境变量名、`arboard`/`rdev`/`kcp-sys`/`webrtc` 的注释与 Cargo.toml 里的 URL）。URL 类**不能改**（改了 fetch 不到）；真正会进产物的只有 hwcodec 那几个 env 名 —— 要不要打补丁由 `stealth/av-gitdeps-census.py` 的清单决定，本轮未打。
     - **产物层的第三方串已经处理**（2026-12-12 改名轮的第二跑查出 8 处，逐文件归属见 `build\logs\bundle-hits-20261212.txt`）：git 插件的日志前缀与编译路径、插件作者的家目录、dart 快照里的生成文件 URI、dart 的上游端口占位。它们不在我们源码里、`--remap-path-prefix` 也到不了，所以由 `stealth/av-scrub.py` 在 build 之后等长重写（见 §2.3）。我们自己的源码只剩一句要改：`IddController.c:100` 长句版 `then reinstall RustDesk with the cert option.`（已加规则）。
-    - **闸的 `-Expect` 要按产物形态分档**：bundle / payload 要 `hostcore,HOSTCORE_,hostbase,hostcore_app`，单文件外层只能要 `hostcore`（payload 是 brotli，深层 token 在外面不可见）⇒ 全档 `-Expect` 一把套会在单文件那条假失败。
+    - **闸的 `-Expect` 要按产物形态分档**：bundle / payload 要 `hostcore,HOSTCORE_,hostbase,hostcore_app`，单文件外层只能要 `hostcore` ⇒ 全档 `-Expect` 一把套会在单文件那条假失败。分档的实测理由（2026-12-13，soft 单文件 23 414 784 B、blob 22 564 539 B 在 offset 393 634）：`HOSTCORE_` / `hostbase` / `hostcore_app` 在压缩 blob 里 **0 处明文**，唯一能扫到的改名 token 是条目名表那一处 `.\hostcore.dll`（brotli 把那一小段当 literal 存），所以单文件那条证的是「payload 里装的是改名后的文件」，深层 token 只能靠 payload / bundle 两跑证。
     - **`av-scrub` 改的是已编译二进制的字节**：等长重写不动结构（PE 无内容校验、相对偏移不变、dart 字符串长度前缀不变），本机实测也跑起来了（单文件 `--stealth status` 正常输出 ⇒ rust 侧 dll、packer、配置链都活着）。但隐密构建**不创建窗口** ⇒ 被改过的 `data\app.so` 与 flutter 插件 dll 没有被运行期覆盖到；要覆盖就 `--stealth allow-ui` 或 `*_STEALTH_UI=1` 起一次 UI（见 §1）。
     - **android 的产物层是「改写条目 + 重签」两拍**（2026-12-13）：`libapp.so` 是 flutter 自己编的 dart AOT 快照（不在 jniLibs，也不在我们 `--remap` 的范围里），要清它只能改档案条目 ⇒ 条目 CRC 变了、签名也就废了，必须 `zipalign -p -f 4` 后 `apksigner sign`（`stealth\build-android.ps1` 已接上，默认 debug keystore，`-Keystore/-KsAlias/-KsPass` 换真 key）。副作用：重写要整档重压，**apk 大 1.17 MB**（29 635 977 → 30 802 116 B；`compresslevel=9` 无效），签名换成 `apksigner` 出的那一版（仍是 `CN=Android Debug`，`apksigner verify` 通过 ⇒ 能 sideload）。**没有设备 ⇒ 条目改写对 dart AOT 的「不跑坏」只静态验过（长度不变 + CRC 正确 + 闸干净），首启没验**。
     - **单文件 pack 的 packer 自己是另一次 cargo 编**（`libs/portable/generate.py` 生成 `data.bin` 后顺手 `cargo build -p hostcore-portable-packer`），**不继承**你 shell 里的 `CARGO_ENCODED_RUSTFLAGS` ⇒ 忘了注入时，bundle 与 payload 都干净，只有单文件**外层**多出 32 处 `C:\Users\<user>\.cargo\registry\src\index.crates.io-…\brotli-3.4.0\...`（`build-path-user`/`build-path-ws` 各 16，实测 2026-12-13 hard 腿）。⇒ `build\local-portable-pack.ps1` 现在自己 dot-source `stealth\build-flags.ps1` 并调 `Set-StealthRustFlags`；CI 的 portable 步骤如果在**新 job** 里跑，也必须重注入一次（每个 job 都要）。
@@ -737,6 +746,7 @@ toml 同一张表里重复键取后者 ⇒ 解析出来不是哨兵，`clear_sen
 13. **两个上游「本机不响」的坑（2026-12-12 实机踩到，隐密层已绕开，别再照抄上游做法）**：
     - `crate::common::check_process()` 在 Windows 上走 `wmic.exe`（`src/platform/windows.rs:5019 get_pids_with_first_arg_by_wmic`）。近期 Windows 11 已把 wmic 拆掉（本机 `Get-Command wmic` 空）⇒ 它**恒答「没有这个进程」**。谁用它做「有没有人活着」的判断，谁就会每拍堆一个进程：看门狗就是这么堆出两三个 `--server` 让它们抢 `\\.\pipe\<app>\query` 互相打死（`src/server.rs:703 ipc is occupied by another process, try kill it`）。⇒ 隐密层自己扫进程表（`listener_up()`）。上游别处（`--server` 自己、`check_process` 的各种用法）同样受影响的点：本机绿色版没装服务，只走过我们这条链，其余留观察。
     - `hostbase::config::Config` 的 option 是 `lazy_static` **进程内缓存**（`libs/hostbase/src/config.rs:78 static ref CONFIG2`），只在首次访问时 load ⇒ 长跑进程（`--server`、看门狗）看不见别的进程改的 option。要看「外部改没改」必须走 `Config::get_option_from_file()`（vendor 侧新增）。上游 `--server` 里的 option 热更靠 ipc 推送，也是同一个道理。
+14. **身份把公网 STUN 清空 ⇒ 上游那一次 IPv6 探测会 abort 整个进程**（2026-12-13 实机踩到，已修 `src/common.rs`）：`Set-StealthIdentity -IceServers ''` 让 `hostbase::webrtc::default_stun_servers()` 返回空 `Vec`，而 `src/common.rs::test_ipv6()` 直接把它交给 `futures_util::select_ok` ⇒ 空迭代器 panic（`select_ok.rs:38`）+ `[profile.release] panic = 'abort'` ⇒ 不是「探测失败」而是进程当场没了，`--server` 也一样死。现场长相：`--stealth authorize` / `--stealth guard on` 的输出里出现 `iterator provided to select_ok was empty`，看门狗 23 项里挂 5 项（全是「`--server` 在两拍之间自己死了」），紧随其后的 `--stealth status` 空输出 ⇒ 容易被误判成看门狗或配置链的 bug。⇒ 凡是「把外发端点清空」的身份，都要顺手查一遍上游「拿到列表就 select」的点：`client.rs` 另三处 `select_ok`（`:595` / `:1137` / `:1524`）不会空（前两个恒 `push`、最后一个先判 `is_empty`），`webrtc.rs::parse_ice_servers` 走的是另一条路（空串不动 ICE）。修法是空列表就跳过那次探测：本地 IPv6 bind 测试照旧、每分钟一次的戳照消耗、返回 `None`（唯一调用方 `test_ipv6_sync` 本来就把 `None` 当「这次没探」）。
 
 ## 8. 自查
 
@@ -867,3 +877,12 @@ dir "%LOCALAPPDATA%\stealth-<变体>"                           # 首启动解�
 - **android 的两个坑（都修在可复现处）**：① 改名规则漏了 kotlin 的悬空 import（`InputService.kt:37 import hbb.KeyEventConverter`；proto 包 `hbb`→`wire` 只改了 `package hbb;` 与 `hbb.MessageOuterClass`）⇒ `:app:compileReleaseKotlin` 报 `Unresolved reference 'hbb'` / `'KeyEventConverter'`，整腿挂在 gradle 1 m 53 s（前面 cargo 腿白编）。`stealth/av-rename.py` 规则改成通用的 `\bhbb\.([A-Za-z])` → `wire.\1`。② jniLibs 的 `.so` 改名后闸仍报 1 处 `build-path-ws`（就是上面 ① 那条），并且 `-Expect libhostcore` 对 **目录**是假失败（文件名不在内容里 ⇒ 改 runner 单独断言 `libhostcore.so` 存在，`-Expect` 只查内容）。`stealth/av-rules-check.py` 也扩了三段自查：av-strings 29 例 + `av-scrub` 规则长度/闸回扫（8 个样本，新增两条 android 形态）+ **`--zip` 往返**（条目改写后仍可解压、长度不变、无规则命中的条目不动、二次跑 no-op）+ **av-rename 4 例**（含那条 kotlin import）⇒ `cases = 29, failures = 0`、`av-scrub.py 182 pairs, 8 samples clean`、`--zip ok`、4 rename ok、`exit=0`。
 - **CI 侧同轮接上产物层 scrub（只做了静态校验，没跑）**：见 §6.1 点 23。四处插入（windows 在 `Pack` 前、android 在 jniLibs 落地后与 `Build apk` 后 + 重签、linux 拆出 `--package` 重打 deb、macos 在 `Create unsigned dmg` 前），并修了两处会「编出来但带禁用串」的坑：linux 冒烟步的旧 exe 名（`bundle/rustdesk` ⇒ 改名后是 `bundle/hostcore`），以及 `flutter/linux/CMakeLists.txt` 的 `APPLICATION_ID` 兜底 `com.carriez.rustdesk`（CMake 里**空 env 也算 `DEFINED`**，所以 workflow 导出的空串本来会走 `set(APPLICATION_ID "")`；现在改成 `_APP_ID` → `_ORG` → `com.desklab.hostcore`，三种情况都不会把 `com.carriez` 烘进 runner exe 的 rodata）。新增 input `stealth-app-id`（默认 `com.deskrelay.deskrelay`）+ workflow 级 env `HOSTCORE_STEALTH_APP_ID`。自查：`python -c "import yaml; yaml.safe_load(...)"` 通过（六个 job、步骤数 windows 31 / linux 28 / macos 23 / android 31），`stealth/av-rules-check.py` `exit=0`，`av-rename.py`/`av-strings.py` `--dry-run` 仍 0 files。**本月 Actions 额度用尽 ⇒ 这五处插入没有在 runner 上跑过**，下轮配额恢复后先单平台 dispatch（建议 linux，因为它同时验 `--package` 重打 deb 与 exe 改名两处）。
 - **仍未做**：CI `targets=all`（本月 Actions 额度用尽）、行为测试重跑（`build\test-green-direct.ps1` 的 peer 树还是改名前的 `rustdesk.exe` / `librustdesk.dll`，要先按改名重编 peer 树）、**android 真机首启 + `AlarmManager` 复活**（这台机器没有 adb 设备/模拟器，apk 只做到「编出来 + 条目级静态核验 + `apksigner verify`」）、android 真 keystore（现在条目改写后由 `apksigner` 用 debug key 重签，`-Keystore/-KsAlias/-KsPass` 已开参数）、hard 变体的 android 腿（kotlin 修复 merge 过去后要在 `E:\work\rustdesk-hard` 再跑一遍）、macOS `com.carriez` 模板 token、hwcodec 的 `RUSTDESK_HWCODEC_*` env 名（`stealth\av-gitdeps-census.py` 的清单）。
+
+2026-12-13 深夜更新（空 STUN 崩溃修复 + 看门狗复绿 + 闸口径补两条；证据 `build\logs\av-soft-20261213.log`、`build\logs\guard-test-20261213.log`、`build\logs\av-gates-20261213.log`、`build\logs\vcpkg-static-repair-20261213.log`）：
+
+- **修掉一个自己挖的运行期崩溃**（§7 点 14）：`-IceServers ''` ⇒ `test_ipv6()` 把空 `Vec` 交给 `select_ok` ⇒ panic + `panic='abort'` ⇒ 进程直接没了。对照证据：修复前那轮看门狗行为测试 **18 通过 / 5 失败**，失败的五条全是「`--server` 在两拍之间自己死了」（监听被救活 / 无看门狗时监听还活着 / `guard on` 后 `status` 无输出），日志里 `iterator provided to select_ok was empty` 出现两处（`--stealth authorize`、`--stealth guard on` 各一次）。修复 = `3a7e47a`（soft）→ `7ede12e`（hard merge），之后同一套测试 **23/23**、日志里再无 `select_ok`/`panicked`。
+- **soft windows 三形态在新 head 上重编重打**（`build\run-av-soft-20261213.ps1`，`av-soft-20261213.log`）：`cargo build --lib` 4 m 50 s → `flutter build windows` 出 `hostcore.exe` → `av-scrub` 4 文件 / 7 处 → pack 2 m 52 s ⇒ bundle 91 文件 / 74 172 280 B、payload 91 / 74 172 280 B、单文件 `stealth-soft-portable-windows-x86_64.exe` **23 414 784 B**（sha256 `3a8db7d0…`）。`build\av-scan.ps1`（单文件 + bundle 两个目标）⇒ `VERDICT: CLEAN`（原始输出 `build\logs\av-scan-stealth-soft-windows-20261213-025009.raw`）。
+- **闸自己补了三条**（`build\av-gate.ps1`，还是不入库；口径见 §7 点 12）：① `-PayloadBin` 按 blob 头尾定位并只跳过那一段（本轮实测 offset 393 634 / 22 564 539 B；跳过前那 1 处 `hBb_` 假命中就是它逼出来的）；② **产物名字也扫**（目录内相对路径 + 档案条目名，根路径不算）；③ `-Expect` 扫整档、banned 普查跳过 blob，两者口径分开写。四形态重跑（`build\run-gates-20261213.ps1`）⇒ bundle / payload / 单文件 / 上一轮 apk 各自 `TOTAL banned hits: 0` + `GATE: PASS` + token 全 `present=True`。另外记一条 harness 坑：runner 里调闸**必须 hashtable splat**，数组 splat 会把 `Expect` 列表的尾巴当位置参数（实测 `-Samples` 收到路径 ⇒ 参数绑定异常、闸什么都没扫却 `exit 0`，看着像全绿）。
+- **vcpkg prune 第三次复发**（§6.3 点 14）：android 腿 prune 掉 `x64-windows-static` ⇒ soft 重编死在 `libs/scrap/build.rs:161`；这次热缓存修复只花 **8 s**（不是 20-40 min）。
+- `stealth/av-rules-check.py` 在闸改完之后仍然 `exit=0`（`cases = 29, failures = 0`、`av-scrub.py 182 pairs, 8 samples clean`、`--zip ok`、4 rename ok）⇒ 它对闸 pattern 表的解析没被新参数打断。
+- **本轮还没做完的**：`libhostcore.so` / apk 是修复**之前**编的（android 腿跑在 `3a7e47a` 之前）⇒ 交付 apk 必须在新 head 上重编；hard 三形态在新 head 上重编（正在跑）；四枚 patch 与 `DELIVERY-*.md` 要重出（HEAD 变了，patch 大小/sha 全变）；`origin/stealth` / `origin/stealth-hard` 还没 push。
