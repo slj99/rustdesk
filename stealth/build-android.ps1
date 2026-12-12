@@ -294,7 +294,18 @@ if ($Only -in @('all', 'deps')) {
         # Same command build_android_deps.sh runs, plus --overlay-triplets: aom's
         # enable_language(ASM) makes CMake look for a bare `as` on PATH, and the NDK ships
         # clang/llvm-as only. The local triplet pins CMAKE_ASM_COMPILER to the NDK clang.
+        #
+        # VCPKG_MANIFEST_PRUNE=0 is not cosmetic: from the repo root this is *manifest mode*
+        # (rustdesk ships a vcpkg.json), and manifest mode removes everything installed that is
+        # not in the manifest plan for the active triplet -- including the `x64-windows-static`
+        # copies the Windows desktop leg links against (opus/libvpx/aom/libyuv/libjpeg-turbo).
+        # Seen on 2026-12-12: the android leg ran first, the next Windows build then died in
+        # magnum-opus' build.rs with `fatal error: 'opus/opus_multistream.h' file not found`,
+        # after the very same tree built rustdesk.exe fine two hours earlier. (`--no-prune` is
+        # not a switch of `vcpkg install`; only this environment variable turns pruning off.)
+        $env:VCPKG_MANIFEST_PRUNE = '0'
         [void](Step 'deps' "$vcpkg\vcpkg.exe install --triplet $triplet --x-install-root=$vcpkg\installed --overlay-triplets=$overlayDir")
+        Remove-Item Env:VCPKG_MANIFEST_PRUNE -ErrorAction SilentlyContinue
         # Local-only extras, run from the vcpkg root (classic mode, so the repo manifest is not
         # consulted and the CI dependency set stays as it is): the ports the rust build would
         # otherwise compile from source itself (openssl, libsodium), plus the x64-windows-static
@@ -347,10 +358,14 @@ if ($Only -in @('all', 'apk')) {
     if (-not $SkipGradlePatch) {
         # same three edits as the workflow's android leg: bigger gradle heap, debug signing
         # (sideload without a keystore) and repository download retries.
+        #
+        # Careful: `$t -notmatch 'x'` on an ARRAY returns the non-matching elements, and a
+        # non-empty array is truthy -- so a multi-line file re-appended the block on every
+        # run (three copies piled up locally). Test the file as one string.
         $p = Join-Path $Tree 'flutter\android\gradle.properties'
         $t = Get-Content $p
         $t = $t -replace 'org\.gradle\.jvmargs=-Xmx1024M', 'org.gradle.jvmargs=-Xmx3g'
-        if ($t -notmatch 'systemProp\.org\.gradle\.internal\.repository\.max\.retries') {
+        if ((Get-Content $p -Raw) -notmatch 'systemProp\.org\.gradle\.internal\.repository\.max\.retries') {
             $t += @(
                 'systemProp.org.gradle.internal.http.connectionTimeout=120000',
                 'systemProp.org.gradle.internal.http.readTimeout=120000',
@@ -371,6 +386,12 @@ if ($Only -in @('all', 'apk')) {
 
     $apk = Join-Path $Tree "flutter\build\app\outputs\flutter-apk\app-$Abi-release.apk"
     if (-not (Test-Path $apk)) { throw "flutter build apk finished but $apk is missing" }
+    if (-not $SkipGradlePatch) {
+        # put the two gradle files back (the CI checkout is throwaway, this tree is not: the
+        # patch pack is generated from it, and drift here looks like a product change)
+        & git -C $Tree checkout -- flutter/android/gradle.properties flutter/android/app/build.gradle
+        "  gradle: gradle.properties + app/build.gradle restored"
+    }
     $outDir = Join-Path $Tree 'build\out'
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     $dst = Join-Path $outDir "stealth-$variant-android-$Abi.apk"
