@@ -85,6 +85,64 @@ option 键就是上游那四个：`custom-rendezvous-server` / `key` / `api-serv
 
 > 为什么编译期 feature 才是主开关：option 存在**每个用户自己的**配置文件里，Windows 上服务进程（SYSTEM）读的是自己的配置；feature 编在二进制里，`--service`/`--server`/`--cm`/`--tray`/GUI 每个进程看到的都一样。运行期开关和授权标记只是逃生口和首屏豁免。
 
+#### 实测：把「连接中继」整条链在真 hbbs/hbbr 上跑一遍（2026-12-12，本机）
+
+被测对象就是交付用的那个单文件 `build\out\stealth-soft-portable-windows-x86_64.exe`（烘的是中性身份：`_SERVER=relay.example.com`、`_KEY=none`、端口基座 22116），服务器用的是**上游原版** rustdesk-server 1.1.16（`hbbs -p 22116 -r 127.0.0.1:22117` + `hbbr -p 22117`，首启自己生成 ed25519，公钥 `jNs6QMZNja8eBr+SFpLd4x+z02sHjWZPfna8Xj9UnpY=`）。脚本 `build\test-relay.ps1`（每步都从三个独立地方回读：app 自己的日志、磁盘上的 `<app>2.toml`、hbbs/hbbr 的日志），证据 `build\logs\relay-20261212-163718.log`。
+
+先说明一个本机限制：**同一台机器同一个 app 名只有一个配置目录 ⇒ 只有一个 id**，RustDesk 拒绝连自己的 id，所以「注册 + 关键 + 钉死 + 看门狗」这一段用单身份测，「完整会话（两个 id 过 hbbr）」要第二个身份，见 §9 同日更新。
+
+代码侧逐个环节确认过的点：
+
+| 环节 | 结论（v1.5.5 + 本补丁的实际代码） |
+|---|---|
+| 烘的值什么时候进配置 | `apply_baked_server()` 三个调用点：`src/core_main.rs:71`（所有桌面进程，**在解析参数之前** ⇒ 服务 / `--server` / `--cm` / `--tray` / 便携版 / CLI 全覆盖）、`src/flutter_ffi.rs:3108`（android `startServer`）与 `:3115`（`startService`）、`--stealth authorize` 的 `apply_lockdown()`（本机 + IPC 推服务两份） |
+| 换服务器会不会命中旧对象 | 不会：`libs/hbb_common/build.rs` 对 `SERVER/KEY/API/RELAY/PORT_BASE/DOCS/UPDATE_HOST/VER_TYPE` 逐个 `cargo:rerun-if-env-changed`，根 `build.rs:98-104` 对同一组也声明 ⇒ 常量不会陈旧 |
+| 端口 | 全部从**一个基座**推导（`libs/hbb_common/src/config.rs:183` + `parse_port`）：rendezvous=基座、relay=+1、ws=+2/+3；`check_ws()`（`libs/hbb_common/src/websocket.rs:471`）也是按端口算术判定走不走 websocket，不看域名 ⇒ 换基座就整块离开 21115-21119 这个「网络特征块」（`rustdesk-utils doctor <host>` 只会探 21114-21119，本机它全 ERROR ⇒ 说明这台机器上确实没有任何东西落在上游默认块里） |
+| 会不会偷偷回落上游公共服务器 | 不会：`Config::get_rendezvous_server()`（`config.rs:1140-1156`）的回退链末端就是烘进二进制的 `RENDEZVOUS_SERVERS`；实测烘 `relay.example.com` 且没网时，日志只有 DNS 解析失败重试，没有任何 `*.rustdesk.com` 连接 |
+| `@public` / `/r` | `@public` 取 `RENDEZVOUS_SERVERS[0]`（`src/client.rs:478-486`），即自建中继自己；`/r` 后缀在 `Client::initialize` → `handle_relay_id()`（`src/ui_interface.rs:1680`）里剥掉并置 `force_relay=true` ⇒ 强制过 hbbr（直连/打洞全被跳过），这正是中继会话测试要的 |
+| 只有中继、没有 api 时的噪音 | 上游行为：api 地址由 rendezvous 端口 **-2** 推导（`src/common.rs:1310/1332`）⇒ 每几秒 `HTTP POST to http://<relay>:22114/api/sysinfo failed ... trying TCP proxy fallback` + `TCP proxy fallback also failed: Handshake failed: invalid public key from rendezvous server`（fallback 走 hbbs 的 tcp，握手要 api 的签名 key）。它不影响注册与会话；要消掉就设/烘 `api-server`，或者跑平台版 api |
+
+实测结果（都是日志原文，不是「应该如此」）：
+
+1. **注册**：`--stealth pin N` → `--stealth server 127.0.0.1 <key> - -` → 重启 `--server` ⇒ app 日志 `start rendezvous mediator of 127.0.0.1` + `start udp: 127.0.0.1:22116` + `Latency of 127.0.0.1:22116: 0.49ms` + `register_pk of 127.0.0.1:22116 due to key not confirmed`；同一秒 hbbs 侧 `update_pk 217581503 [::ffff:127.0.0.1]:53454 <uuid> <pk>` ⇒ 这台被控端在自建中继上注册上了，id 与 `--stealth status` 报的 `id=217581503` 一致。
+2. **key 是真校验**：把 key 换成一把假公钥 ⇒ hbbs 侧**没有**新的 `update_pk`，app 侧 api 的 tcp fallback 报 `Handshake failed: invalid public key from rendezvous server` ⇒ 服务器公钥不是装饰字段。换回真 key 后恢复。
+3. **烘的值最大（pin）**：`--stealth pin Y` 后手改 `custom-rendezvous-server = '9.9.9.9'` ⇒ 下次启动被改回烘的 `relay.example.com`（运行期设的 key 保持不变）⇒ 「开机预定义」不会被现场改配置顶掉。想临时换服务器要先 `pin N`（测试里就是这么做的）。
+4. **看门狗 + 中继**：杀掉 `--server` 进程后，watchdog 在 20 s 一拍内把它拉回来，新进程**立刻**重新拨 `127.0.0.1:22116`（有一次因 ipc 命名管道还没释放报 `拒绝访问 (os error 5)` 自行退出，下一拍又起一个稳定的）⇒ 反杀链路和注册链路是接在一起的，不是各自成立。
+
+顺带查出两块**新的品牌/外发残留**（已进 §7）：STUN 服务器仍是上游默认（`stun.cloudflare.com` / `stun.nextcloud.com` / `stun.antisip.com` ⇒ 每次启动有外发 DNS/UDP）、IPv6 打洞失败时的 `nip.io` 回退（`libs/hbb_common/src/socket_client.rs:311`）。
+
+#### 实测（续）：两个身份、强制 `/r` 过 hbbr 的完整会话
+
+上面单身份测不了「会话」这一步：桌面 id 是 **MAC 推导**的（`libs/hbb_common/src/config.rs:1276-1299 get_auto_id()`，取 `mac_address::get_auto_id()` 后 3 字节 `& 0x1FFFFFFF`）⇒ **同一台机器上换多少个身份都同一个 id**（本机两个身份都是 `217581503`）。于是第二轮改成两个身份（被控端 = 交付用 soft 单文件 `%APPDATA%\DeskRelay`，控制端 = 12-10 的 hard 单文件 `%APPDATA%\RustDesk`，它的 `RENDEZVOUS_PORT` 常量还是 21116 ⇒ 运行期 `--stealth server 192.168.1.126:22116 <key> - -` 必须写显式端口），脚本 `build\test-relay-session.ps1`。
+
+一次过之前踩了五个坑，都是**环境 / 上游行为**（不是本补丁）的，值得记下来，否则同样会「hbbr 建链瞬间两端同时失败」：
+
+1. **hbbr 把回环来源的 relay 请求当成自己的管理控制台**（rustdesk-server 1.1.16 `src/relay_server.rs::handle_connection`：`if !ws && ip.is_loopback() { check_cmd(..); return }`）。两端都注册在 `127.0.0.1` 时，relay 连接从 `127.0.0.1` 来 ⇒ hbbr 读一行「命令」、回空、关掉连接，**配对根本不发生**。症状（`build\logs\relay-session-20261212-170016.log`）：客户端 `47.79ms used to establish Relay connection with TCP punch` 紧跟 `Connection closed: Reset by the peer(0)`，服务端 `Failed to create relay connection ... (os error 10053)`，且 **hbbr 日志一行都不增**（它的 `handle_connection` 在这条分支上不写日志）。修法 = 让两端注册到 **LAN 地址**（`hbbs -p 22116 -r 192.168.1.126:22117`，本机连过去的 local endpoint 就不是回环），或走 websocket 口（22119，`ws` 分支不受该特例影响）。
+2. **要第二个 id 只能手改配置**：上游 `--change-id` 被「已安装 + root」闸挡住（绿色版用不了）⇒ 直接在 `<App>.toml` 里写明文 `id = '160000001'` **并删掉 `enc_id` 行**（`Config::load()` 的采纳条件见 `config.rs:845-876`：`id` 非空 + `enc_id` 为空 + `id` 本身不是密文，然后它自己把明文重新加密回 `enc_id`）。写文件必须**不带 BOM**：PowerShell `Set-Content -Encoding UTF8` 带 BOM ⇒ toml 解析失败 ⇒ 整个配置被当默认值 ⇒ id 又被生成成 MAC 那个。验证 = `--get-id`。
+3. **hbbs 自己也用 `%APPDATA%\RustDesk\config`**（它日志里 `DB_URL=C:\Users\hiim\AppData\Roaming\RustDesk\config\db_v2.sqlite3` 就是证据）并在启动时按自己的 MAC 重写 `RustDesk.toml` 的 id ⇒ 上一步改好的明文 id 会被**下一次 hbbs 启动**冲掉（本会话前反复失败就是这一条）。实测：重启 hbbs 前后该文件 sha256 由 `9D808DAE…` 变成 `B5ADCE85…`、`enc_id` 又变回 MAC 那把；但 `key_pair` 不动（与 17:12 的备份逐字节一致）⇒ 被冲掉的只有 id。顺序必须是：先起 hbbs/hbbr，**再**改 id。真实交付不会有这问题（我们的 app 名不是 `RustDesk`，配置目录不撞）。
+4. **`pk mismatch, fall back to non-secure` 不是 uuid 归并**，是 hbbs 库里残留的旧 pk。机制（rustdesk-server 1.1.16 `rendezvous_server.rs::handle_udp` 的 `RegisterPk` 分支 + `get_pk()`）：pk 按 **id** 存（`PeerMap` + `db_v2.sqlite3`），uuid 只当防伪用（不一致回 `UUID_MISMATCH`）；这台机器上两个身份**先后都叫过 217581503**，所以库里那条记录的 pk 是旧的，被控端的 `register_pk` 直到 17:18:14（会话之后 13 s）才把它更新上去（`update_pk 217581503 …` 那条日志就是）⇒ 那次握手降级。id 改对之后重跑（17:22:08）整场**没有** `pk mismatch`，走的是 pk 验签通过、`set_negotiated_key()` 那条分支；第三轮（`relay-baked-20261212-173712.log`）更直接：先把 hbbs 的 `db_v2.sqlite3(-wal/-shm)` 删掉再起服务，两端各自 `register_pk`，握手同样干净 ⇒ 定性成立（脚本 `build\test-relay-baked.ps1 -FreshDb`）。
+5. **uuid 确实是机器级**（`hbb_common::get_uuid()` = `machine_uid::get()`，Windows 读 `MachineGuid`）⇒ 同机两身份同一个 uuid（日志里都是 `6baf0a73-e474-4009-bf38-ec5aa98ef9af`）。这是上游行为、真实部署两端本来在不同机器，本补丁不动；但它是一个会发给中继的**机器级标识**，已记进 §7 残留。
+
+跑通的那一遍（`build\logs\relay-session-20261212-172144.log`，两端 `RUST_LOG=debug`，`--connect 217581503/r --password 123456`）：
+
+| 位置 | 日志原文 |
+|---|---|
+| hbbs | `update_pk 160000001 [::ffff:192.168.1.126]:51356 <uuid> <pk-A>`、`update_pk 217581503 ... <pk-B>` ⇒ 两个身份都注册在自建中继上，pk 各不相同 |
+| 控制端 | `#1 TCP punch attempt with 192.168.1.126:52751, id: 217581503` → `19 ms used to TCP punch hole, relay_server: 192.168.1.126:22117` → `#1 request relay attempt ... uuid: 2e478354-...` → `22.2278ms used to establish Relay connection with TCP punch` → `TCP punch secure_connection ok` → `handle_peer_info :PeerInfo { username: "hiim", hostname: "atom", version: "1.5.5", ... }` → `Received first video frame` |
+| hbbr | `New relay request 2e478354-... from [::ffff:192.168.1.126]:52756` → `Relayrequest 2e478354-... from [...]:52755 got paired` → `Both are raw` → 40 s 后会话结束 `Relay of [...]:52755 closed` ⇒ 画面/键鼠确实过 hbbr，不是打洞直连 |
+| 被控端（交付用的 soft 单文件，只有 `--server` + 无头 cm，GUI 从未出现） | `#359 Connection opened from 192.168.1.126:52753.` → `stealth: starting headless connection manager` + `Started ipc_cm server at path: \\.\pipe\DeskRelay\query_cm` → `new video service: monitor0` → `connection count: 1, used preference: Auto, encoder: AV1` → 收尾 `cm ipc connection closed from connection request` |
+
+⇒ 「烘服务器 / 只连自建中继 / 强制过 hbbr / 无头被控 + 固定密码自动放行 / 反杀复活」这套东西在真 hbbs+hbbr 上是**端到端成立**的；剩下的缺口只有 CI 额度（`targets=all` 未在新 sha 复绿）和 hard 变体的本轮同步（见 §9）。
+
+#### 实测（续 2）：控制端的中继**只来自二进制**（零运行期配置）
+
+上面两轮的「控制端」都是 12-10 那个 hard 老包（它的烘值是上游默认 ⇒ 必须运行期 `--stealth server` 补一刀）。这一轮换成正经烘过中继的第二身份 `RelayPeer`：`stealth\identity-env.ps1` 用 `-Server 192.168.1.126:22116 -Key <hbbs 的公钥>` 编出来的包（`build\out\peer-relaypeer\`，这台身份端口基座仍是上游 21116，所以烘进去的服务器串**必须带显式端口**）。脚本 `build\test-relay-baked.ps1`，证据 `build\logs\relay-baked-20261212-173712.log`：
+
+- `--stealth status`，此前**没写过任何运行期中继配置**：`build=true active=true`、`server: pinned=true baked="192.168.1.126:22116" current="192.168.1.126:22116"`、`key: baked="<hbbs 公钥>" current=` 同一个值 ⇒ 配置目录是新的，中继和 key 全靠编译期常量在跑。
+- 起 `--server` 后它自己拨上 hbbs：`start rendezvous mediator of 192.168.1.126:22116` + `register_pk of 192.168.1.126:22116 due to key not confirmed` + `Latency of 192.168.1.126:22116: 1.698ms`；hbbs 侧两条 `update_pk 160000002 <uuid> <pk-C>` / `update_pk 217581503 <uuid> <pk-B>`（这次先把 hbbs 的 `db_v2.sqlite3` 清了，见坑 4）。
+- `--connect 217581503/r --password <pw>`（命令行里只有 id，没有服务器）⇒ 控制端 `#1 request relay attempt ... relay_server: 192.168.1.126:22117, secure: true` → `1.3236ms used to establish Relay connection with TCP punch` → hbbr `Relayrequest 275d2128-... got paired` + `Both are raw` → 控制端 `Received first video frame`；被控端（交付用的 soft 单文件）`stealth: starting headless connection manager` + `Got new connection`，进程表里同时多出 `stealth-soft.exe --cm` ⇒ 无头 cm 是被连上时现起的，GUI 始终没出现。
+- 一个小观察（上游行为，不是本补丁）：第一发 `New relay request 7fe73f7e-...` 在 hbbr 里没配对，客户端 `Connection closed: Reset by the peer(0)`，1 s 后第二发才成环。原因是同网段时（日志里 `is_local: true`）客户端同时试 hbbs 给的 local addr 和 relay，`create_relay` 被这次抢跑消耗 ⇒ 上游为此专门协调了一个新 uuid（`src/client.rs:1126-1131` 的注释就是讲这个），重试把它兜住了。
+
 ---
 
 ## 2. Rust 改动清单
@@ -376,6 +434,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build\local-verify.ps1 -Run 
 11. **magnum-opus 也要 vcpkg 头文件**：漏了 `opus` 端口时 cargo 在 `opus_ffi.h:1:10: fatal error: 'opus/opus_multistream.h' file not found` 处 panic（bindgen），报错发生在 `scrap` 之后，容易误判成 scrap 的问题。
 12. **`Start-Process -Wait -RedirectStandardOutput` 会假死**：flutter 步骤日志都写完了（`Built build\windows\x64\runner\Release\rustdesk.exe`），但 PowerShell 的 `-Wait` 等的是重定向管道 EOF，而 flutter 留下的孙进程还握着句柄 ⇒ 步骤永不返回，后面的拷 vdll / stage / 冒烟全不跑。脚本的 `Run-Step` 已改成 `cmd /c "<exe> <args> > log 2>&1"`（真文件句柄，孙进程继承也不挡退出）。补救不用重编：`-Only stage` 会把包拷到 `build\out`（顺手补 `dylib_virtual_display.dll` / pdb）。提权进程在普通 shell 里杀不掉（`taskkill` 拒绝访问），要么再开一个提权 shell 杀，要么忽略。
 13. `flutter pub get` 会顺手重写 `flutter/pubspec.lock`（只是给 git ref 加引号，2 行）⇒ 别提交，`git checkout -- flutter/pubspec.lock`。
+14. **android 腿会把 Windows 的 vcpkg 树删掉**（2026-12-12 实撞）：`stealth\build-android.ps1 -Only deps` 从仓库根跑 `vcpkg install --triplet arm64-android`，而仓库根有 `vcpkg.json` ⇒ 这是 **manifest 模式**，它会「prune」所有不在本次 manifest 计划里的已装包 —— 包括 `x64-windows-static` 下桌面腿要的 `opus/libvpx/aom/libyuv/libjpeg-turbo`（只留 `libsodium`/`openssl`，因为这两条 manifest 里另有条件）。症状是两小时前还能编出 `rustdesk.exe` 的同一棵树，下一次 cargo 死在 `magnum-opus` 的 build.rs：`fatal error: 'opus/opus_multistream.h' file not found`（§6.3 坑 11 的同一个报错，成因不同 ⇒ 先 `vcpkg list | findstr x64-windows-static` 分诊）。修 = `stealth/build-android.ps1` 里 `deps` 步骤前设 `$env:VCPKG_MANIFEST_PRUNE='0'`（`vcpkg install` **没有** `--no-prune` 这个开关，只有这个环境变量）。已经砍掉的重装法（同一命令，同一位置）：
+    ```powershell
+    $env:VCPKG_MANIFEST_PRUNE = '0'
+    cd E:\work\rustdesk          # manifest 模式，装的就是 vcpkg.json 里那 22 个包
+    D:\vcpkg\vcpkg.exe install --triplet x64-windows-static --x-install-root=D:\vcpkg\installed
+    ```
+    无 binary cache 时 `aom` 2 min、`ffmpeg` 源码编译 15 min 级（下载有 `D:\vcpkg\downloads` 缓存，构建没有）⇒ 修一次约 20-40 min，期间 cargo / android 腿别并行（同一个 `target\` 和同一个 buildtrees 目录）。
 
 本机实测（release / soft）：`cargo build --lib --features flutter,stealth` 冷编 6m57s、`dylib_virtual_display` 1m46s、`flutter build windows --release` 124s；产物 `build\out\stealth-soft-release-windows-x86_64` = 15 个顶层文件 / 91 个文件 / 73.9 MB，与 CI 的 windows 包（15 / 91 / 75.6 MB）逐项对齐，差的 1.7 MB 就是 `hwcodec`/`vram`。包内品牌图（`icon.svg` 85 B、`scam.png` 133 B）已空白；直接跑包里的 `rustdesk.exe --stealth status`：
 
@@ -518,6 +583,7 @@ stealth\build-android.ps1 -Abi arm64-v8a -Only apk          # 只 gradle/flutter
 12. **`AndroidManifest.xml` 的注释里不能出现 `--`**（12-12 踩的，已修）：本分支在该文件的注释里写了「… is gone with it -- the AGP namespace …」，XML 规范禁止注释内含 `--`，于是 apk 腿挂在
     `Execution failed for task ':app:processReleaseMainManifest'` + `ManifestMerger2$MergeFailureException: Error parsing .../src/main/AndroidManifest.xml`（`flutter build apk` 只给这一行，看不出原因；本地 `[xml](Get-Content -Raw ...)` 一 parse 就指到行号）。这条与宿主无关 ⇒ CI 的 android 腿在新 sha 上也一定会挂，改前的 `targets=all` 复跑都要记得先确认这条已修；CI 侧已加守卫步骤 `Check the android XML files parse`（`stealth-build.yml` android 腿，在 `Gradle heap + debug signing + fetch retries` 之后）。本机自查一行：
     `Get-ChildItem flutter\android -Recurse -Include *.xml | ForEach-Object { [xml](Get-Content -Raw $_.FullName) }`
+13. **android 腿会顺手把 Windows 腿的 vcpkg 件删了**（12-12 踩的，脚本已修）：`deps` 步骤从仓库根跑 `vcpkg install --triplet arm64-android`，仓库根有 `vcpkg.json` ⇒ manifest 模式会 prune 掉本次计划之外的已装包，`x64-windows-static` 被砍到只剩 `libsodium`/`openssl` ⇒ 下一次 Windows 重编死在 `magnum-opus`（`opus/opus_multistream.h` not found，见 §6.3 坑 14）。修法 = 该步骤前 `$env:VCPKG_MANIFEST_PRUNE='0'`（`vcpkg install` 没有 `--no-prune` 这个开关）。注意 `deps-extra` 那一步在 vcpkg 根跑、带显式包名 ⇒ 是 classic 模式，本来就不 prune；出事的只有带 `--triplet` 的 manifest 那一跑。代价：修复要重装 22 个端口（无 binary cache ⇒ `aom` 2 min、`ffmpeg` 15 min 级，总 20-40 min）。
 
 ### 6.6 macOS：本机只能做「交叉编译校验」
 
@@ -570,6 +636,11 @@ stealth\build-macos-cross.ps1 -Tree E:\work\rustdesk-hard -Arch arm64 -Only buil
     - **运行期文案**（UTF-16 扫得到，只有出错才露出来）：`flutter/windows/runner/service_control.h:208` 的 `L"RustDesk service control failed with Windows error %lu"`、`src/platform/windows.rs:4083` 同文案、`flutter/windows/runner/main.cpp:214` 的 `"rustdesk: Flutter window did not render its first frame"`。
     - **dll 内 `rustdesk` 计数**（2026-12-12 实测，`build/strings-scan.ps1`）：`librustdesk.dll`（34 MB）里 `rustdesk` 381 处，全是 crate 路径 / panic 位置 / 导出符号（`rustdesk_core_main_args`、`get_rustdesk_app_name`）/ 日志文案；`Purslane`、`RustDesk Remote Desktop`、`org.rustdesk` 都是 0。这块要靠 crate 改名 + `--remap-path-prefix` + `--strip` 一起压，见上一条。
       同一次扫描的网络串：`rustdesk.com` 在 dll 里命中 1，就是 `https://admin.rustdesk.com` 那条；`rustdesk.com/docs`、`rs-ny`、`api.rustdesk.com`、`rustdesk-client`、`rustdesk-server`、上游公钥、`carriez` 全 0。单文件 exe（payload 压缩过）里 `rustdesk.com` 0 处，只剩 payload 条目名 `librustdesk.dll` / `rustdesk.exe`。
+    - **外发网络特征（2026-12-12 中继实测顺手查出，本轮未改，下一轮和「只连自建中继」一起处理）**：
+      - **STUN 服务器仍是上游默认**：`stun.cloudflare.com:3478` / `stun.nextcloud.com:443` / `stun.antisip.com:3478` 等（`src/common.rs` 的 ipv6/公网地址探测）⇒ 每次启动都有外发 DNS + UDP，日志里表现为 `Failed to get public IPv6 address: Failed to resolve STUN ipv6 server address: ...`。这些域名会出现在 dll 里，也是流量上最容易被认出来的东西之一。隐密部署应该可配（烘一个自己的 STUN 或直接关掉 ipv6 探测）。
+      - `nip.io`：IPv6 打洞失败时把 IPv4 拼成 `<v4>.nip.io` 去查 AAAA（`libs/hbb_common/src/socket_client.rs:311`）⇒ 又一个外发 DNS 名。
+      - api 地址是从 rendezvous 端口 **-2** 推出来的（`src/common.rs:1310/1332`），没有 api 时每几秒一次 `POST /api/sysinfo` + 一次 tcp fallback 握手（WARN 两条）；它不影响会话，但日志噪声大，也让「没有 api」这件事在流量上可见。
+       - **机器级 uuid 会发给中继**：`hbb_common::get_uuid()` = `machine_uid::get()`（Windows 读注册表 `MachineGuid`）⇒ `register_pk`（`src/rendezvous_mediator.rs:1316`）与 api 的 audit/心跳里带的是**整台机器的 uuid**（审计/心跳 JSON 里的 `uuid` 字段就是这个值，`src/server/connection.rs:1661/1708/1733`）。同一台机器上多个身份共用一个 uuid（本机两身份都是 `6baf0a73-e474-4009-bf38-ec5aa98ef9af`），hbbs 还拿它做防伪（不一致回 `UUID_MISMATCH`）⇒ 不能简单改成随机值，要改就得连 hbbs 的口径一起考虑。真实部署只有自建中继看得到它，接受度自己判断；本轮未改。
 13. **两个上游「本机不响」的坑（2026-12-12 实机踩到，隐密层已绕开，别再照抄上游做法）**：
     - `crate::common::check_process()` 在 Windows 上走 `wmic.exe`（`src/platform/windows.rs:5019 get_pids_with_first_arg_by_wmic`）。近期 Windows 11 已把 wmic 拆掉（本机 `Get-Command wmic` 空）⇒ 它**恒答「没有这个进程」**。谁用它做「有没有人活着」的判断，谁就会每拍堆一个进程：看门狗就是这么堆出两三个 `--server` 让它们抢 `\\.\pipe\<app>\query` 互相打死（`src/server.rs:703 ipc is occupied by another process, try kill it`）。⇒ 隐密层自己扫进程表（`listener_up()`）。上游别处（`--server` 自己、`check_process` 的各种用法）同样受影响的点：本机绿色版没装服务，只走过我们这条链，其余留观察。
     - `hbb_common::config::Config` 的 option 是 `lazy_static` **进程内缓存**（`libs/hbb_common/src/config.rs:78 static ref CONFIG2`），只在首次访问时 load ⇒ 长跑进程（`--server`、看门狗）看不见别的进程改的 option。要看「外部改没改」必须走 `Config::get_option_from_file()`（vendor 侧新增）。上游 `--server` 里的 option 热更靠 ipc 推送，也是同一个道理。
@@ -664,3 +735,12 @@ dir "%LOCALAPPDATA%\stealth-<变体>"                           # 首启动解�
 - **android 只到「静态核验」**：本机没有 adb 设备也没有模拟器（`adb devices` 空），没装过、没运行过 ⇒ §5.1 的 android 行为（首启动授权、`AlarmManager` 复活、可访问性服务）仍未实测。
 - **hard 变体这轮没重编**：`build\out\stealth-hard-portable-windows-x86_64.exe` 还是 12-10 22:01 的包 ⇒ **不含**本轮的 PE 版本资源中和与看门狗修复（`stealth-hard` 分支也没同步，见 §6.2 第 3 条）。上面 `EXIT-DIRECT=0` 里当客户端用的是这个老 hard 包，被测的服务端是新的 soft 单文件。
 - 本机总控脚本坑（`build\` 不入库）：`Run-Stage` 用 `… | Out-File -Append $log` 会独占日志文件，scriptblock 内部再调 `L`（同样 append 同一文件）就报「文件正由另一进程使用」⇒ 表现成 `EXIT-RESTORE-ASSETS=90` 这种假失败。改法：master log 只用一个 `FileShare.ReadWrite` 的 `StreamWriter`，每个 stage 的输出先写各自 temp 再合并（`build\run-android-20261212b.ps1` / `c.ps1` 是这么写的）。另外 `strings-scan` 挑 apk 里的核心 `.so` 不能只排 `libc++_shared`（flutter 自己的 `libapp.so` 会被选中），按 `-NativeLib` 的名字挑。还有一个阴坑：单文件 exe 前面几十行都是解包噪声（`skip .\xxx.dll` / `executing ...`），用 `… | Select-Object -First 3` 会提前收尾 ⇒ **PowerShell 把原生进程中途杀掉**，`--stealth guard off` 这样「只跑一次就改变状态」的命令会没跑完（现象是开关没变）。要么全收（`Set-Content` 到文件），要么先过滤 `^skip |^executing`。
+
+2026-12-12 晚更新 3（中继链重新审计 + 真 hbbs/hbbr 会话实测 + vcpkg 树修复，soft；证据 `build\logs\relay-20261212-163718.log`、`build\logs\relay-session-20261212-172144.log`、`build\logs\relay-baked-20261212-173712.log`、`build\logs\vcpkg-static-repair-20261212.log`）：
+
+- **「连接中继」这条链重新按代码审计了一遍**（结论表在 §1.1）：烘的值在**解析参数之前**就写进配置（`src/core_main.rs:71`，服务 / `--server` / `--cm` / 托盘 / 便携 / CLI 全覆盖，android 走 `src/flutter_ffi.rs:3108/3115`）；端口全从**一个基座**推导（`libs/hbb_common/src/config.rs:183`，`check_ws()` 也是按端口算术判定），换基座就整块离开上游的 21114-21119；`Config::get_rendezvous_server()`（`config.rs:1140-1156`）回退链末端就是烘的常量 ⇒ 不会偷偷回落 `*.rustdesk.com`；`@public` 取 `RENDEZVOUS_SERVERS[0]`（`src/client.rs:478-486`）；`/r` 后缀在 `handle_relay_id()`（`src/ui_interface.rs:1680`）里剥掉并置 `force_relay`。
+- **三段实测（服务器是上游原版 rustdesk-server 1.1.16，被测对象就是交付用的 soft 单文件）**：① 单身份：注册 / 假 key 被 hbbs 拒（`Handshake failed: invalid public key from rendezvous server`）/ `pin Y` 能把手改的服务器顶回烘的值 / 看门狗 20 s 内复活 `--server` 并重新拨中继；② 两身份 + `/r`：hbbs 两条 `update_pk`（两个 id 两把 pk）、hbbr `got paired` + `Both are raw`、控制端 `Received first video frame`、被控端无头 cm `Got new connection` + `new video service: monitor0` + `encoder: AV1`，GUI 全程没出现；③ **控制端的中继只来自二进制**（第二身份 `RelayPeer`，`--stealth status` 里 `baked==current` 且 `pinned=true`，命令行没写服务器）也成环。细节与日志原文在 §1.1 三小节。
+- **顺手查出并记档的五个环境坑 / 上游行为**（都在 §1.1，不改代码只记账）：hbbr 1.1.16 对**回环来源**的 relay 请求走「管理控制台」分支不配对（`if !ws && ip.is_loopback()` ⇒ 两端必须注册到 LAN 地址或走 ws 口）；桌面 id 是 **MAC 推导**（`config.rs:1276-1299`）⇒ 同机多身份同 id，要第二个 id 只能手写明文 `id` 且删掉 `enc_id`（文件必须无 BOM）；**hbbs 自己也用 `%APPDATA%\RustDesk\config`** 并在启动时重写那里的 id（实测：重启 hbbs 后 `RustDesk.toml` 的 sha256 变了、明文 id 变回 MAC 的 `enc_id`，`key_pair` 不动）⇒ 改 id 必须在 hbbs 启动之后；hbbs 的 `db_v2.sqlite3` 会留下**别的 key pair 的旧 pk** ⇒ 客户端 `pk mismatch, fall back to non-secure`（清库后这条消失，握手走验签分支）；`hbb_common::get_uuid()` = `machine_uid::get()` ⇒ 同机多身份同一个 uuid，且这个机器级标识会发给中继（已进 §7 残留）。
+- **新外发/品牌残留（进 §7，本轮未改）**：STUN 仍是上游默认（`stun.cloudflare.com` / `stun.nextcloud.com` / `stun.antisip.com` ⇒ 每次启动有外发 DNS/UDP，日志里 `Failed to get public IPv6 address: Failed to resolve STUN ipv6 server address`）、IPv6 回退用的 `nip.io`（`socket_client.rs:311`）、api 地址 = rendezvous 端口 −2（`common.rs:1310/1332`，没 api 时每几秒 WARN，连接审计还会重试 3 次拖 ~100 s）、机器级 uuid。
+- **本轮唯一入库的代码改动是 `stealth\build-android.ps1` 两处**：① `deps` 步骤写死 `$env:VCPKG_MANIFEST_PRUNE='0'`（vcpkg 没有 `--no-prune` 开关）——因为**从仓库根跑 `vcpkg install --triplet <triplet>` 会进 manifest 模式并 prune 掉别的 triplet 已装的包**，本机就是这么把 `x64-windows-static` 的 22 个端口（opus / aom / ffmpeg / opencv3 / libvpx / alsa …）剪掉的，修复跑 `build\run-vcpkg-static-repair-20261212.ps1` ⇒ `EXIT-VCPKG-REPAIR=0`（无 binary cache 时全程约 20-40 min，ffmpeg 从源码约 15 min）；② gradle 补丁**不幂等**：`$t -notmatch '...'` 里 `$t` 是数组时返回「不匹配的元素」，非空数组恒真 ⇒ 同一份 `systemProp.*` 重试配置被追加了 3 遍，且 `signingConfigs.debug` 打完 apk 不还原 ⇒ 树里长期挂着脏改动（`git status` 有 `flutter/android/app/build.gradle`、`flutter/android/gradle.properties`）。改成按 `-Raw` 判定 + 出 apk 后 `git -C $Tree checkout --` 还原这两个文件（本机已还原干净）。
+- **仍未做**：`stealth-hard` 分支没同步本轮改动、hard 变体没重编（下一优先项）；CI 本月额度用尽 ⇒ `targets=all` 没在新 sha 上复绿（`build-android.ps1` 这两处修法对 CI 也有意义）；android 仍是「编出来 + 包内静态核验」，没有真机。
