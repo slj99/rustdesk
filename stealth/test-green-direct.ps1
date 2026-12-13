@@ -1,15 +1,19 @@
 <#
   Green (single-file) inbound-session check on ONE machine.
 
-  Both variants share %APPDATA%\RustDesk (config dir comes from the Windows Roaming
-  known folder, NOT from %APPDATA%, so an env override does not isolate a second
-  instance) => both sides have the same id, so a rendezvous connect to your own id
-  is useless. Direct access (option direct-server=Y, port 21118) dials an address
-  instead of an id, which makes a loopback session possible.
+  Both sides share one config dir (%APPDATA%\<App>, `<App>` = the build identity from
+  HOSTCORE_STEALTH_APP_NAME; the dir comes from the Windows Roaming known folder, NOT
+  from %APPDATA%, so an env override does not isolate a second instance) => both sides
+  have the same id, so a rendezvous connect to your own id is useless. Direct access
+  (option direct-server=Y, port = port base + 2) dials an address instead of an id,
+  which makes a loopback session possible.
 
-    build\test-green-direct.ps1                     # full loopback session
-    build\test-green-direct.ps1 -SkipSession        # authorize + server only
-    build\test-green-direct.ps1 -NoDirect           # leave direct-server off
+    stealth\test-green-direct.ps1                     # full loopback session
+    stealth\test-green-direct.ps1 -SkipSession        # authorize + server only
+    stealth\test-green-direct.ps1 -NoDirect           # leave direct-server off
+    stealth\test-green-direct.ps1 -App RustDesk -PortBase 21116   # an upstream-identity build
+
+  Everything it does is also written to a log next to this script (logs\).
 #>
 param(
     [string]$ServerExe = 'E:\work\rustdesk\build\out\stealth-soft-portable-windows-x86_64.exe',
@@ -18,17 +22,30 @@ param(
     # that is also the process name and the extraction dir name.
     [string]$ServerProcName = 'stealth-soft',
     [string]$ClientProcName = 'stealth-hard',
+    # Identity (HOSTCORE_STEALTH_APP_NAME) of the CLIENT build. Two variants of the SAME identity
+    # cannot pair on one machine: same config dir, same ports and the same named pipe
+    # (\\.\pipe\<App>\query), so the client sees the server's pipe and upstream's IPC trust check
+    # rejects it (`Rejected untrusted Windows IPC server ... Peer executable path mismatch`), and
+    # both sides fight over one desktop capture. Pass the client's own identity here when the two
+    # exes were built with different ones, e.g. -App DeskRelay -ClientApp RelayPeer.
+    [string]$ClientApp = '',
+    # identity of the build under test: config dir %APPDATA%\<App>, direct-access port
+    # <PortBase>+2 (see stealth/README.md §2.1)
+    [string]$App = 'DeskRelay',
+    [int]$PortBase = 22116,
     [string]$Password = '123456',
-    [int]$DirectPort = 21118,
+    [int]$DirectPort = 0,
     [switch]$SkipSession,
     [switch]$NoDirect
 )
+if (-not $DirectPort) { $DirectPort = $PortBase + 2 }
+if (-not $ClientApp) { $ClientApp = $App }
 $ErrorActionPreference = 'Continue'
-$logdir = 'E:\work\rustdesk\build\logs'
+$logdir = Join-Path $PSScriptRoot 'logs'
 New-Item -ItemType Directory -Force -Path $logdir | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$cfg2 = Join-Path $env:APPDATA 'RustDesk\config\RustDesk2.toml'
-$cfg1 = Join-Path $env:APPDATA 'RustDesk\config\RustDesk.toml'
+$cfg2 = Join-Path $env:APPDATA "$App\config\${App}2.toml"
+$cfg1 = Join-Path $env:APPDATA "$App\config\$App.toml"
 $serverStem = $ServerProcName
 $clientStem = $ClientProcName
 $serverLeaf = (Get-Item $ServerExe).Name
@@ -66,8 +83,8 @@ function Show-Procs([string]$stem) {
     $p | ForEach-Object { "    pid=$($_.ProcessId)  cmd=$($_.CommandLine)" }
 }
 
-function Show-Logs([string]$stem, [string[]]$pattern, [int]$n = 8) {
-    $root = Join-Path $env:APPDATA 'RustDesk\log'
+function Show-Logs([string]$stem, [string[]]$pattern, [int]$n = 8, [string]$app = $App) {
+    $root = Join-Path $env:APPDATA "$app\log"
     Get-ChildItem $root -Recurse -File -Filter "*$stem*" -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object {
         $hits = Select-String -Path $_.FullName -Pattern $pattern -ErrorAction SilentlyContinue | Select-Object -Last $n
@@ -92,8 +109,8 @@ $id = ([regex]'id=(\d+)').Match($all2).Groups[1].Value
 "  server id = $id"
 
 "==== 3) config on disk (what authorize actually wrote)"
-"  RustDesk.toml   password=... : " + ((Select-String -Path $cfg1 -Pattern "^password = '([^']{0,20})" | ForEach-Object { $_.Matches[0].Groups[1].Value.Length }) -join '') + " chars written"
-"  RustDesk2.toml  [options]:"
+"  $App.toml   password=... : " + ((Select-String -Path $cfg1 -Pattern "^password = '([^']{0,20})" | ForEach-Object { $_.Matches[0].Groups[1].Value.Length }) -join '') + " chars written"
+"  ${App}2.toml  [options]:"
 (Get-Content $cfg2 | Select-String -Pattern "^\s*[a-z0-9-]+ = ").Line | Select-Object -Skip 0 | ForEach-Object { "      " + $_.Trim() }
 
 "==== 4) background process started by authorize"
@@ -130,7 +147,7 @@ if (-not $SkipSession) {
     "==== 7) server side session evidence"
     Show-Logs $serverStem @('direct access from', 'new connection', 'connection is ready', 'relay type', 'permanent', 'auth', 'accepted', 'failed', 'closed') 12
     "==== 8) client side session evidence"
-    Show-Logs $clientStem @('direct access', 'connected', 'connection is ready', 'relay', 'auth', 'failed', 'error') 12
+    Show-Logs $clientStem @('direct access', 'connected', 'connection is ready', 'relay', 'auth', 'failed', 'error') 12 $ClientApp
     "==== 9) cleanup: kill the client, keep the server running"
     Get-Process $clientStem -ErrorAction SilentlyContinue | ForEach-Object { taskkill /PID $_.Id /F 2>&1 | Out-Null }
 }

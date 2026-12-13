@@ -25,37 +25,37 @@ use std::collections::HashMap;
 /// every process of one installation (service, `--server`, `--cm`, `--tray`,
 /// GUI), because options live in per-user config files while the feature lives
 /// in the binary.
-pub const STEALTH_BUILD: bool = cfg!(feature = "stealth");
+const STEALTH_BUILD: bool = cfg!(feature = "stealth");
 
 /// Runtime switch. `Y` turns stealth on in a normal build, `N` turns it off in a
 /// stealth build. Anything else means "use the build default".
 pub const OPTION_STEALTH: &str = "stealth-mode";
 /// Set once the first authorization (install + service + permanent password) is done.
-pub const OPTION_STEALTH_AUTHORIZED: &str = "stealth-authorized";
+const OPTION_STEALTH_AUTHORIZED: &str = "stealth-authorized";
 /// Keep a window available for maintenance without rebuilding (`Y`).
-pub const OPTION_STEALTH_ALLOW_UI: &str = "stealth-allow-ui";
+const OPTION_STEALTH_ALLOW_UI: &str = "stealth-allow-ui";
 /// Keep the controlling side (outgoing connections) in a stealth build. Off by default.
 pub const OPTION_STEALTH_ALLOW_CLIENT: &str = "stealth-allow-client";
 /// Re-assert the predefined server on every start (`Y` default, `N` = leave it alone).
-pub const OPTION_PIN_SERVER: &str = "stealth-pin-server";
+const OPTION_PIN_SERVER: &str = "stealth-pin-server";
 /// One-off escape hatch for a single process: `HOSTCORE_STEALTH_UI=1 <exe>`.
-pub const ENV_STEALTH_UI: &str = "HOSTCORE_STEALTH_UI";
+const ENV_STEALTH_UI: &str = "HOSTCORE_STEALTH_UI";
 
 /// Watchdog switch (`Y` default, `N` retires the running watchdogs at their next
 /// check). Written by `--stealth guard on|off`.
-pub const OPTION_STEALTH_GUARD: &str = "stealth-guard";
+const OPTION_STEALTH_GUARD: &str = "stealth-guard";
 /// Subcommand of `--stealth` that *is* the watchdog: `--stealth guard` runs the
 /// loop, `--stealth guard <slot>` runs it as the watchdog of that slot.
 pub const SUBCOMMAND_GUARD: &str = "guard";
 /// The flag every stealth subcommand hangs off (`--stealth <sub>`), spelled once
 /// so a process scan and the argument parser cannot drift apart.
-pub const ARG_STEALTH: &str = "--stealth";
+const ARG_STEALTH: &str = "--stealth";
 /// Seconds a watchdog waits between two liveness checks.
-pub const GUARD_INTERVAL_SECS: u64 = 20;
+const GUARD_INTERVAL_SECS: u64 = 20;
 /// How many watchdogs watch each other. Killing one of them puts the other back
 /// within one interval; killing both is recovered by the boot service (installed
 /// builds) or by the next launch of the executable (portable builds).
-pub const GUARD_SLOTS: usize = 2;
+const GUARD_SLOTS: usize = 2;
 
 // Identity of this build comes from `HOSTCORE_STEALTH_APP_NAME` / `_ORG`, exported
 // by `build.rs` as `BUILD_APP_NAME` / `BUILD_ORG` (upstream's values when the
@@ -100,7 +100,7 @@ pub const UPSTREAM_ORG: &str = match option_env!("BUILD_UPSTREAM_ORG") {
 /// The first three are what makes `hostbase::password_security::hide_cm()`
 /// true: password-only access, permanent password only, and hiding the
 /// connection manager is allowed.
-pub const LOCKDOWN_OPTIONS: [(&str, &str); 8] = [
+const LOCKDOWN_OPTIONS: [(&str, &str); 8] = [
     ("approve-mode", "password"),
     ("verification-method", "use-permanent-password"),
     ("allow-hide-cm", "Y"),
@@ -126,25 +126,25 @@ pub const LOCKDOWN_OPTIONS: [(&str, &str); 8] = [
 /// `match`, not `Option::unwrap_or`: `unwrap_or` is only const-stable since Rust
 /// 1.83 and this tree pins `rust-version = "1.75"` (the CI toolchain), where a call
 /// inside a `const` is E0015/E0658.
-pub const BAKED_SERVER: &str = match option_env!("HOSTCORE_STEALTH_SERVER") {
+const BAKED_SERVER: &str = match option_env!("HOSTCORE_STEALTH_SERVER") {
     Some(v) => v,
     None => "",
 };
-pub const BAKED_KEY: &str = match option_env!("HOSTCORE_STEALTH_KEY") {
+const BAKED_KEY: &str = match option_env!("HOSTCORE_STEALTH_KEY") {
     Some(v) => v,
     None => "",
 };
-pub const BAKED_API_SERVER: &str = match option_env!("HOSTCORE_STEALTH_API") {
+const BAKED_API_SERVER: &str = match option_env!("HOSTCORE_STEALTH_API") {
     Some(v) => v,
     None => "",
 };
-pub const BAKED_RELAY_SERVER: &str = match option_env!("HOSTCORE_STEALTH_RELAY") {
+const BAKED_RELAY_SERVER: &str = match option_env!("HOSTCORE_STEALTH_RELAY") {
     Some(v) => v,
     None => "",
 };
 
 /// `(option key, baked value)` in write order.
-pub const SERVER_OPTIONS: [(&str, &str); 4] = [
+const SERVER_OPTIONS: [(&str, &str); 4] = [
     (keys::OPTION_CUSTOM_RENDEZVOUS_SERVER, BAKED_SERVER),
     (keys::OPTION_KEY, BAKED_KEY),
     (keys::OPTION_API_SERVER, BAKED_API_SERVER),
@@ -172,7 +172,7 @@ fn baked_value(value: &str) -> &str {
 
 /// [`SERVER_OPTIONS`] with the no-value sentinels folded out: the list every consumer of
 /// the baked server options should use.
-pub fn server_options() -> [(&'static str, &'static str); SERVER_OPTIONS.len()] {
+fn server_options() -> [(&'static str, &'static str); SERVER_OPTIONS.len()] {
     SERVER_OPTIONS.map(|(key, baked)| (key, baked_value(baked)))
 }
 
@@ -188,8 +188,13 @@ fn option_on(key: &str) -> bool {
     switch_on(&Config::get_option(key))
 }
 
-pub fn is_stealth_build() -> bool {
-    STEALTH_BUILD
+/// The one-off escape hatch for a single process (`HOSTCORE_STEALTH_UI=1 <exe>`),
+/// read the same way by [`is_stealth()`] and by the watchdog's fresh re-read.
+#[inline]
+fn env_ui_requested() -> bool {
+    std::env::var(ENV_STEALTH_UI)
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
 }
 
 /// The whole switch, free of config and env access so it can be tested.
@@ -214,9 +219,7 @@ pub fn is_stealth() -> bool {
     stealth_active(
         STEALTH_BUILD,
         &Config::get_option(OPTION_STEALTH),
-        std::env::var(ENV_STEALTH_UI)
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false),
+        env_ui_requested(),
     )
 }
 
@@ -244,35 +247,44 @@ pub fn allow_client() -> bool {
 /// Windows an installed machine keeps the service config in the system profile,
 /// so the marker written by an elevated `--stealth authorize` is only visible to
 /// other users' processes through IPC.
-pub fn is_authorized() -> bool {
+fn is_authorized() -> bool {
     if option_on(OPTION_STEALTH_AUTHORIZED) {
         return true;
     }
-    authorized_from_service()
+    authorized_from_service(true)
 }
 
+/// The marker as the running service reports it: one entry in its option map.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn authorized_from_service() -> bool {
-    use std::sync::OnceLock;
-    static SERVER_AUTHORIZED: OnceLock<bool> = OnceLock::new();
-    SERVER_AUTHORIZED
-        .get_or_init(|| {
-            if !crate::platform::is_installed() {
-                return false;
-            }
-            ipc(
-                "reading the authorized marker from the service",
-                crate::ipc::get_options,
-            )
-            .map(|options| {
-                options
-                    .get(OPTION_STEALTH_AUTHORIZED)
-                    .map(|v| v == "Y")
-                    .unwrap_or(false)
-            })
-            .unwrap_or(false)
-        })
-        .clone()
+fn marker_in(options: HashMap<String, String>) -> bool {
+    options
+        .get(OPTION_STEALTH_AUTHORIZED)
+        .map(|v| v == "Y")
+        .unwrap_or(false)
+}
+
+/// Has the running service been authorized?
+///
+/// `cached` is the answer of the first call kept for the rest of the process: the
+/// service's config does not change while a process runs, and this read is reached
+/// from the startup path of every process. A watchdog asks with `cached = false`,
+/// because it outlives `--stealth authorize` / `--stealth reset`.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn authorized_from_service(cached: bool) -> bool {
+    if cached {
+        use std::sync::OnceLock;
+        static SERVER_AUTHORIZED: OnceLock<bool> = OnceLock::new();
+        return *SERVER_AUTHORIZED.get_or_init(|| authorized_from_service(false));
+    }
+    if !crate::platform::is_installed() {
+        return false;
+    }
+    ipc(
+        "reading the authorized marker from the service",
+        crate::ipc::get_options,
+    )
+    .map(marker_in)
+    .unwrap_or(false)
 }
 
 /// The id of this installation; falls back to this process' config when the
@@ -322,7 +334,7 @@ where
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-fn authorized_from_service() -> bool {
+fn authorized_from_service(_cached: bool) -> bool {
     false
 }
 
@@ -346,18 +358,19 @@ fn merge_options(
     current
 }
 
-/// Pushes options into the running service's config. On an installed machine the
-/// service keeps its own config file, so a CLI that only writes the local one is
-/// invisible to the other processes; `ipc::set_options()` falls back to the local
-/// config when no service answers.
+/// Pushes options into the running service's config with a read-modify-write, because
+/// `ipc::set_options()` *replaces* the option map it receives (and caches what it sent
+/// back into this process' config) -- a partial push would delete every option it does
+/// not mention. Same merge as upstream's single-key `ipc::set_option()` (`src/ipc.rs`,
+/// it calls `get_options()` first).
 ///
-/// Same merge as upstream's single-key `ipc::set_option()`
-/// (`src/ipc.rs`, it calls `get_options()` first).
+/// On an installed machine the service keeps its own config file, so a CLI that only
+/// writes the local one is invisible to the other processes; `ipc::set_options()` falls
+/// back to the local config when no service answers.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn push_options(options: &[(&str, &str)]) {
-    let current = match ipc("reading the service options", crate::ipc::get_options) {
-        Some(current) => current,
-        None => return,
+    let Some(current) = ipc("reading the service options", crate::ipc::get_options) else {
+        return;
     };
     let map = merge_options(current, options);
     ipc("pushing options to the service", move || {
@@ -384,7 +397,7 @@ fn set_option_everywhere(key: &str, value: &str) {
 ///
 /// Written locally (so this process sees it right away) and through the running
 /// service's config (so every other process and the boot service sees it too).
-pub fn apply_lockdown() {
+fn apply_lockdown() {
     apply_baked_server();
     for (k, v) in LOCKDOWN_OPTIONS {
         Config::set_option(k.to_owned(), v.to_owned());
@@ -396,23 +409,23 @@ pub fn apply_lockdown() {
     push_current_server_options();
 }
 
-pub fn set_authorized(value: bool) {
+fn set_authorized(value: bool) {
     let value = if value { "Y" } else { "" };
     Config::set_option(OPTION_STEALTH_AUTHORIZED.to_owned(), value.to_owned());
     push_options(&[(OPTION_STEALTH_AUTHORIZED, value)]);
 }
 
 /// Anything baked at compile time?
-pub fn has_baked_server() -> bool {
+fn has_baked_server() -> bool {
     server_options().iter().any(|(_, baked)| !baked.is_empty())
 }
 
 /// The pin is on unless explicitly turned off with `--stealth pin N`.
-pub fn pin_server_enabled() -> bool {
+fn pin_server_enabled() -> bool {
     Config::get_option(OPTION_PIN_SERVER) != "N"
 }
 
-/// Pure part of [`apply_baked_server()`]: which baked options differ from `current`.
+/// Pure part of [`apply_baked_server()`]: which of `options` differ from `current`.
 fn patch_for<'a>(
     options: &[(&'a str, &'a str)],
     pinned: bool,
@@ -501,17 +514,12 @@ fn push_current_server_options() {
             Config::get_option(OPTION_PIN_SERVER),
         )))
         .collect();
-    let changes: Vec<(&str, &str)> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let current = match ipc("reading the service options", crate::ipc::get_options) {
-        Some(current) => current,
-        None => return,
-    };
-    let map = merge_options(current, &changes);
-    ipc("pushing server options to the service", move || {
-        if let Err(err) = crate::ipc::set_options(map) {
-            log::warn!("stealth: could not push server options to the service: {err}");
-        }
-    });
+    push_options(
+        &values
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect::<Vec<_>>(),
+    );
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -558,7 +566,7 @@ pub fn ensure_background() {
 /// be able to retire the watchdogs without a rebuild, and an unwatched machine is
 /// the expected state during an installation or a support session.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub fn guard_enabled() -> bool {
+fn guard_enabled() -> bool {
     guard_on_for(&Config::get_option(OPTION_STEALTH_GUARD))
 }
 
@@ -658,6 +666,19 @@ fn release_guard_slot(slot: usize) {
     std::fs::remove_file(guard_lock(slot)).ok();
 }
 
+/// Starts one watchdog process for `slot` (`--stealth guard <slot>`).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn start_guard_slot(slot: usize) {
+    // `--stealth` first: `core_main()` dispatches on the first argument.
+    if let Err(err) = crate::run_me(vec![
+        ARG_STEALTH.to_owned(),
+        SUBCOMMAND_GUARD.to_owned(),
+        slot.to_string(),
+    ]) {
+        log::error!("stealth: failed to start the watchdog: {err}");
+    }
+}
+
 /// Start the watchdogs whose slot is still free.
 ///
 /// Called by the processes that are already running anyway (`authorize`,
@@ -673,14 +694,7 @@ pub fn ensure_guard() {
             continue;
         }
         log::info!("stealth: no watchdog in slot {slot}, starting one");
-        // `--stealth` first: `core_main()` dispatches on the first argument.
-        if let Err(err) = crate::run_me(vec![
-            ARG_STEALTH.to_owned(),
-            SUBCOMMAND_GUARD.to_owned(),
-            slot.to_string(),
-        ]) {
-            log::error!("stealth: failed to start the watchdog: {err}");
-        }
+        start_guard_slot(slot);
     }
 }
 
@@ -850,9 +864,7 @@ fn guard_switches_from_file() -> (bool, bool, bool) {
         stealth_active(
             STEALTH_BUILD,
             &Config::get_option_from_file(OPTION_STEALTH),
-            std::env::var(ENV_STEALTH_UI)
-                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                .unwrap_or(false),
+            env_ui_requested(),
         ),
         guard_on_for(&Config::get_option_from_file(OPTION_STEALTH_GUARD)),
         authorized_from_file_or_service(),
@@ -868,23 +880,8 @@ fn guard_switches_from_file() -> (bool, bool, bool) {
 /// reset` and keep a watchdog alive on a machine that is no longer authorized.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn authorized_from_file_or_service() -> bool {
-    if switch_on(&Config::get_option_from_file(OPTION_STEALTH_AUTHORIZED)) {
-        return true;
-    }
-    if !crate::platform::is_installed() {
-        return false;
-    }
-    ipc(
-        "reading the authorized marker from the service",
-        crate::ipc::get_options,
-    )
-    .map(|options| {
-        options
-            .get(OPTION_STEALTH_AUTHORIZED)
-            .map(|v| v == "Y")
-            .unwrap_or(false)
-    })
-    .unwrap_or(false)
+    switch_on(&Config::get_option_from_file(OPTION_STEALTH_AUTHORIZED))
+        || authorized_from_service(false)
 }
 
 /// Pure part of [`run_guard()`]: is this watchdog told to stop watching?
@@ -900,7 +897,7 @@ fn guard_should_retire(stealth: bool, guard: bool, authorized: bool) -> bool {
 /// turned off, when the guard is switched off, or before an installation has been
 /// authorized -- so a machine that was never authorized stays quiet.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub fn run_guard(slot: usize) -> ! {
+fn run_guard(slot: usize) -> ! {
     if !claim_guard_slot(slot) {
         log::info!("stealth: watchdog slot {slot} is already taken, exiting");
         std::process::exit(0);
@@ -934,13 +931,7 @@ pub fn run_guard(slot: usize) -> ! {
                 continue;
             }
             log::info!("stealth: watchdog {other} is gone, starting it");
-            if let Err(err) = crate::run_me(vec![
-                ARG_STEALTH.to_owned(),
-                SUBCOMMAND_GUARD.to_owned(),
-                other.to_string(),
-            ]) {
-                log::error!("stealth: failed to start the watchdog: {err}");
-            }
+            start_guard_slot(other);
         }
         std::thread::sleep(every);
     }
@@ -989,7 +980,7 @@ fn cli_guard(args: &[String]) -> String {
 /// every "draw something" callback goes nowhere.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[derive(Clone)]
-pub struct NoUiCm;
+struct NoUiCm;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl crate::ui_cm_interface::InvokeUiCM for NoUiCm {
@@ -1100,34 +1091,46 @@ pub fn cli(args: &[String]) -> String {
             set_authorized(false);
             format!("{OPTION_STEALTH_AUTHORIZED} cleared, the first-run window is back")
         }
-        _ => format!(
-            "stealth: build={} active={} authorized={} allow-ui={} allow-client={}\n\
-             approve-mode={} verification-method={} allow-hide-cm={} id={}\n\
-             server: pinned={} baked=\"{}\" current=\"{}\"\n\
-             key:    baked=\"{}\" current=\"{}\"\n\
-             api:    baked=\"{}\" current=\"{}\"\n\
-             relay:  baked=\"{}\" current=\"{}\"\n\
-             usage: --stealth [status|on|off|authorize --password <pw>|server <id-server> \
-             <key> <api> <relay>|-|allow-ui|deny-ui|allow-client|deny-client|pin Y|N|guard [on|off|status|<slot>]|reset]",
-            STEALTH_BUILD,
-            is_stealth(),
-            is_authorized(),
-            option_on(OPTION_STEALTH_ALLOW_UI),
-            option_on(OPTION_STEALTH_ALLOW_CLIENT),
-            Config::get_option(keys::OPTION_APPROVE_MODE),
-            Config::get_option(keys::OPTION_VERIFICATION_METHOD),
-            Config::get_option("allow-hide-cm"),
-            ipc_id(),
-            pin_server_enabled(),
-            baked_value(BAKED_SERVER),
-            Config::get_option(keys::OPTION_CUSTOM_RENDEZVOUS_SERVER),
-            baked_value(BAKED_KEY),
-            Config::get_option(keys::OPTION_KEY),
-            baked_value(BAKED_API_SERVER),
-            Config::get_option(keys::OPTION_API_SERVER),
-            baked_value(BAKED_RELAY_SERVER),
-            Config::get_option(keys::OPTION_RELAY_SERVER),
-        ),
+        _ => {
+            // The four baked options are listed from `server_options()`, so a new baked
+            // option shows up in `status` without touching this arm again.
+            let mut lines = vec![
+                format!(
+                    "stealth: build={STEALTH_BUILD} active={} authorized={} allow-ui={} allow-client={}",
+                    is_stealth(),
+                    is_authorized(),
+                    option_on(OPTION_STEALTH_ALLOW_UI),
+                    option_on(OPTION_STEALTH_ALLOW_CLIENT),
+                ),
+                format!(
+                    "approve-mode={} verification-method={} allow-hide-cm={} id={}",
+                    Config::get_option(keys::OPTION_APPROVE_MODE),
+                    Config::get_option(keys::OPTION_VERIFICATION_METHOD),
+                    Config::get_option("allow-hide-cm"),
+                    ipc_id(),
+                ),
+            ];
+            for (i, (key, baked)) in server_options().iter().enumerate() {
+                let label = ["server:", "key:", "api:", "relay:"][i];
+                let pinned = if i == 0 {
+                    format!("pinned={} ", pin_server_enabled())
+                } else {
+                    String::new()
+                };
+                lines.push(format!(
+                    r#"{:<8}{}baked="{baked}" current="{}""#,
+                    label,
+                    pinned,
+                    Config::get_option(key),
+                ));
+            }
+            lines.join("\n")
+                + &format!(
+                "\nusage: --stealth [status|on|off|authorize --password <pw>|server <id-server> \
+                 <key> <api> <relay>|-|allow-ui|deny-ui|allow-client|deny-client|pin Y|N|guard \
+                 [on|off|status|<slot>]|reset]"
+            )
+        }
     }
 }
 
